@@ -1,0 +1,222 @@
+// The framework's entry point: reads the mission files, keeps the pause
+// menu's "Custom Missions" screen and the world markers in step with them and
+// starts what the player picks.
+#include "Game.h"
+#include "GameDb.h"
+#include "GameThread.h"
+#include "Markers.h"
+#include "Mission.h"
+#include "PauseMenu.h"
+#include "World.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace cmf;
+namespace fs = std::filesystem;
+
+constexpr uint64_t kScanMs = 2000, kCommandMs = 500, kMenuStepMs = 300;
+// The menu waits this long after a save is loaded: another mod's menu hooks
+// must be in before ours (one of them only goes in over the game's untouched
+// string table).
+constexpr uint64_t kSettleMs = 8000;
+// The pause menu writes its entries in capitals.
+constexpr const wchar_t *kMenuEntry = L"CUSTOM MISSIONS", *kMenuTitle = L"Custom Missions";
+
+std::vector<MissionDef> g_missions;
+std::wstring g_stamp;   // the mission folder as last read: names and write times
+bool g_menuStale = true;
+int g_picked = -1;      // the menu item to act on once the menus are closed
+bool g_wasRunning = false;
+std::string g_notice;   // why the last pick did not start
+uintptr_t g_player = 0;
+uint64_t g_playerSince = 0, g_nextScan = 0, g_nextCommand = 0, g_nextMenuStep = 0;
+
+std::string Narrow(const std::wstring &wide) {
+  const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+  std::string text(static_cast<size_t>(size > 0 ? size : 0), '\0');
+  if (size > 0) WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), size, nullptr, nullptr);
+  return text;
+}
+
+std::string ReadFile(const fs::path &path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+// Reads the folder again when a file was added, removed or saved.
+void Scan() {
+  std::vector<fs::path> files;
+  std::wstring stamp;
+  std::error_code error;
+  for (const fs::directory_entry &entry : fs::directory_iterator(Folder() + L"Missions", error))
+    if (entry.path().extension() == L".mission") files.push_back(entry.path());
+  std::sort(files.begin(), files.end());
+  for (const fs::path &file : files)
+    stamp += file.filename().wstring() + L'|' + std::to_wstring(fs::last_write_time(file, error).time_since_epoch().count()) + L'\n';
+  if (stamp == g_stamp) return;
+  g_stamp = stamp;
+  markers::Reset();
+  g_missions.clear();
+  for (const fs::path &file : files) {
+    MissionDef def = ParseMission(ReadFile(file), Narrow(file.filename().wstring()));
+    mission::Validate(def);
+    for (const std::string &wrong : def.errors) Log("%s: %s", def.file.c_str(), wrong.c_str());
+    g_missions.push_back(std::move(def));
+  }
+  Log("%zu mission file(s) read from the Missions folder", g_missions.size());
+  g_menuStale = true;
+}
+
+void PublishMenu() {
+  std::vector<menu::Item> items;
+  for (const MissionDef &def : g_missions) {
+    std::string help = def.errors.empty() ? (def.desc.empty() ? def.objective : def.desc)
+                                          : "This mission cannot start: " + def.errors.front();
+    if (def.errors.empty() && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian.";
+    if (def.errors.empty() && !def.region.empty()) help += " Its marker is in " + def.region + ".";
+    items.push_back({Widen(def.name.empty() ? def.file : def.name), Widen(help)});
+  }
+  items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
+  items.push_back({L"Log my position", L"For mission authors: writes the line that puts a mission's marker where you stand into "
+                                       L"SoWCustomMissionFramework.log."});
+  // A publish that failed has logged why; it is not tried again until the
+  // mission list or the last result changes.
+  menu::Publish(kMenuEntry, kMenuTitle, items);
+  g_menuStale = false;
+}
+
+void StartMission(const MissionDef &def) {
+  const std::string wrong = mission::Start(def);
+  g_notice = wrong.empty() ? std::string() : def.file + " did not start: " + wrong + ".";
+  Log("start %s: %s", def.file.c_str(), wrong.empty() ? "started" : wrong.c_str());
+  g_menuStale = true;
+}
+
+void LogPosition() {
+  world::Position at{};
+  if (world::PlayerPosition(at))
+    Log("where you stand: marker %s %.0f %.0f %.0f", world::Region().c_str(), at[0], at[1], at[2]);
+}
+
+// A pick from the menu, or a marker the player walked into.
+void Act(size_t item) {
+  if (item < g_missions.size())
+    StartMission(g_missions[item]);
+  else if (item == g_missions.size())
+    mission::Fail();
+  else
+    LogPosition();
+}
+
+// SoWCustomMissionFramework.cmd.txt next to the DLL, for mission authors and
+// tests: one command a line, the file is deleted once read.
+void Commands() {
+  const fs::path path = Folder() + L"SoWCustomMissionFramework.cmd.txt";
+  std::error_code error;
+  if (!fs::exists(path, error)) return;
+  std::istringstream lines(ReadFile(path));
+  fs::remove(path, error);
+  for (std::string line; std::getline(lines, line);) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+    const size_t space = line.find(' ');
+    const std::string verb = line.substr(0, space), rest = space == std::string::npos ? "" : line.substr(space + 1);
+    Log("command: %s", line.c_str());
+    if (verb == "start") {
+      const auto def = std::find_if(g_missions.begin(), g_missions.end(), [&](const MissionDef &m) { return m.file == rest; });
+      if (def != g_missions.end())
+        StartMission(*def);
+      else
+        Log("no mission file called %s", rest.c_str());
+    } else if (verb == "fail") {
+      mission::Fail();
+    } else if (verb == "list") {
+      const auto records = db::Records(rest.c_str());
+      for (const auto &[name, record] : records) Log("  %s", name.c_str());
+      Log("%zu named records in %s", records.size(), rest.c_str());
+    } else if (verb == "status") {
+      const mission::Status status = mission::Current();
+      Log("running %d (%s), state %d, progress %d of %d, menu depth %d, last: %s", status.running, status.name.c_str(),
+          status.state, status.progress, status.target, menu::Depth(), status.last.c_str());
+      LogPosition();
+    } else if (verb == "icon") {
+      // A marker of that type where the player stands, to look at. It stays
+      // until the region is left.
+      world::Position at{};
+      const bool placed = world::PlayerPosition(at) && markers::Create(rest.c_str(), at, "CMF_IconPreview");
+      Log("icon %s: %s", rest.c_str(), placed ? "placed where you stand" : "the engine did not create it");
+    }
+  }
+}
+
+void OnGameThread() {
+  if (!db::Ready()) return;
+  const uint64_t now = GetTickCount64();
+  const uintptr_t player = world::Player();
+  if (player != g_player) {
+    g_player = player;
+    g_playerSince = now;
+  }
+  const bool inWorld = player && now - g_playerSince >= kSettleMs;
+
+  mission::Tick();
+  const bool running = mission::Running();
+  if (g_wasRunning && !running) g_menuStale = true; // the last result changed
+  g_wasRunning = running;
+
+  if (const int clicked = menu::ConsumeClicked(); clicked >= 0) g_picked = clicked;
+  const int reached = markers::Tick(g_missions, player && !running);
+  if (reached >= 0 && g_picked < 0 && inWorld && menu::Depth() == 0) g_picked = reached;
+  if (g_picked >= 0) {
+    if (now < g_nextMenuStep) return; // the menu animates between layers
+    if (menu::Depth() > 0) {
+      menu::PopLayer();
+      g_nextMenuStep = now + kMenuStepMs;
+      return;
+    }
+    Act(static_cast<size_t>(g_picked));
+    g_picked = -1;
+  }
+  if (now >= g_nextCommand) {
+    g_nextCommand = now + kCommandMs;
+    Commands();
+  }
+  if (now >= g_nextScan) {
+    g_nextScan = now + kScanMs;
+    if (!mission::Running()) Scan();
+    if (inWorld && g_menuStale && menu::Depth() == 0) PublishMenu();
+  }
+}
+
+DWORD WINAPI Worker(LPVOID) {
+  Log("SoW Custom Mission Framework " CMF_VERSION);
+  LogAddresses();
+  // The game's code may not be in place yet this early.
+  bool installed = false;
+  for (int attempt = 0; attempt < 60 && !(installed = thread::Install(OnGameThread)); ++attempt) Sleep(1000);
+  Log("game thread: %s", installed ? "ready" : "the game's event runner was not found, the framework stays off");
+  while (installed) {
+    Sleep(1000);
+    thread::Watch();
+  }
+  return 0;
+}
+} // namespace
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) {
+    DisableThreadLibraryCalls(module);
+    cmf::Init(module);
+    if (const HANDLE worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(worker);
+  }
+  return TRUE;
+}

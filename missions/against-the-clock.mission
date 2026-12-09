@@ -1,0 +1,13 @@
+# A time limit and a leave distance: be quick and stay close.
+# Run out of time or walk too far, and the mission fails.
+
+name       Against the Clock
+desc       Six Uruks, ninety seconds. Stand your ground.
+objective  Kill six Uruks in time
+
+wave       Orc_Defender x3
+wave       Orc_Berserker x3 after=2
+
+time       90       # seconds
+leave      5000     # centimetres: 50 metres from where you started
+radius     800      # they appear 8 metres away

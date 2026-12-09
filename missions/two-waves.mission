@@ -1,0 +1,11 @@
+# A second wave that waits for your progress, and a reward at the end.
+# No "count" line: the mission ends when all seven are dead.
+
+name       No Rest
+desc       Four Uruks first. Thin them out and the archers move in.
+objective  Defeat both groups
+
+wave       Orc_Infantry x4
+wave       Orc_Archer x3 after=3      # shows up once three are dead
+
+reward     mirian 750

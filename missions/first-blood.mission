@@ -1,0 +1,6 @@
+# The smallest mission: a name, a goal and one wave.
+# Three orcs appear around you. Kill all three and it is done.
+
+name       First Blood
+objective  Kill the three Uruks
+wave       Orc_Infantry x3

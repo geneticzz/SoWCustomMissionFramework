@@ -1,0 +1,118 @@
+# SoW Custom Mission Framework
+
+Custom missions for Middle-earth: Shadow of War. A mission is one small text
+file. Drop it into a folder and it's in the game, with its own goal on
+screen, its own enemies, a kill counter and rewards. You can write one in
+Notepad and send it to a friend.
+
+The framework is the part everybody needs: one DLL that reads the mission
+files and runs them through the game's own quest system.
+
+Version 0.1.0.
+
+## What you need
+
+- Shadow of War on PC. It was made and tested on the Steam version, 1.21.
+- A DLL loader that loads DLLs from the game's `x64\plugins` folder, such as
+  "Shadow of War DLL Loader" on Nexus Mods.
+
+## Install
+
+1. Put `SoWCustomMissionFramework.dll` into `<game>\x64\plugins\`.
+2. Make a folder `<game>\x64\plugins\Missions\` and put mission files in it.
+   The three files in `missions` here are a start.
+3. Start the game and load your save.
+
+## Play a mission
+
+Open the pause menu. A few seconds after your save is loaded it has a new
+entry, CUSTOM MISSIONS, right above the one that quits the game. Pick a
+mission with a mouse click, Space or Enter.
+
+The mission starts where you stand. Its goal and counter show up on screen,
+the enemies appear around you, and the game counts your kills. Reach the
+count and you get the rewards.
+
+A mission can also have a marker in the world, the blue beam the game's own
+missions start from. Walk into it and the mission starts.
+
+To give up, pick "Abandon mission" in the same menu, or the game's own
+"Leave mission" entry.
+
+## Write your own
+
+This is a whole mission:
+
+    name       First Blood
+    objective  Kill the three Uruks
+    wave       Orc_Infantry x3
+
+Save it as `<game>\x64\plugins\Missions\first-blood.mission`. The game does
+not need a restart: the menu picks the file up within two seconds.
+
+There is more: several waves that wait for your progress, a time limit, a
+distance you must not leave, Mirian and item rewards, other rules for what
+counts as a kill, and a marker in the world.
+
+- [docs/mission-format.md](docs/mission-format.md): the guide, with every key.
+- [docs/enemies.md](docs/enemies.md): the names of the enemies.
+- [docs/rules.md](docs/rules.md): the counting rules.
+- [docs/icons.md](docs/icons.md): the looks a marker can have.
+
+## Share a mission
+
+Send the file. Whoever has the framework drops it into their own `Missions`
+folder.
+
+## What works and what does not yet
+
+Seen working in the game:
+
+- The pause menu entry and its screen, with mouse, Space and Enter.
+- The goal on screen with the mission's own text, kills counted by the game,
+  missions that complete, fail on time or distance, and get abandoned.
+- Mirian and item rewards.
+- Markers in the world, and starting a mission by walking into one.
+- Changing a mission file while the game runs.
+- Running next to another mod that adds its own pause menu entries.
+
+Not there yet, or not tried:
+
+- The region map does not show the markers. You find them by the beam.
+- Missions are "defeat this many enemies", with waves, limits and rewards.
+  No dialogue, no cutscenes, no scripts of your own.
+- One mission at a time, and none while another quest of the game runs.
+- Gamepad: the confirm button is wired like Space and Enter, but nobody
+  tried it.
+- GOG: the framework finds the game's functions by byte patterns, and those
+  were checked against the GOG exe file. Nobody played it there yet.
+- Markers were only tried in one region.
+
+The framework itself writes nothing into your save. The quest it borrows is
+put back as it was when the mission ends, and its markers are gone after a
+reload until it places them again. What you do in the fight counts like
+anywhere else in the game: kills, deaths and rewards.
+
+## When something goes wrong
+
+Look into `<game>\x64\plugins\SoWCustomMissionFramework.log`. Its first lines
+say whether the game's functions were found (`addresses found by pattern:
+27 of 27`) and how many mission files were read. A file with a mistake is
+named there with the line that is wrong. The mission is also still in the
+menu, with its first error next to it.
+
+## Build it yourself
+
+You need CMake and Visual Studio's C++ compiler, 64 bit.
+
+    cmake -S . -B build -A x64
+    cmake --build build --config Release
+    ctest --test-dir build -C Release
+
+The DLL is `build\Release\SoWCustomMissionFramework.dll`. The three tests
+check the mission file reader, the pause menu screen against a fake game,
+and that every game address in the sources has its byte pattern (that one
+needs Python).
+
+How the framework works inside is in
+[docs/internals.md](docs/internals.md).
