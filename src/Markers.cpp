@@ -1,6 +1,7 @@
 #include "Markers.h"
 
 #include "Game.h"
+#include "Mission.h"
 
 #include <windows.h>
 
@@ -10,11 +11,12 @@
 namespace cmf::markers {
 namespace {
 constexpr float kStartRadius = 250.0f, kStartHeight = 300.0f; // centimetres
-constexpr uint64_t kRetryMs = 1000;
+constexpr uint64_t kRetryMs = 3000;
 
 struct Marker {
   size_t mission;
   uintptr_t object;
+  world::Position at;
 };
 std::vector<Marker> g_markers;
 // The world the markers were made for: another player or another region
@@ -45,15 +47,27 @@ void Place(const std::vector<MissionDef> &missions) {
   g_placed = true;
   for (size_t i = 0; i < missions.size(); ++i) {
     const MissionDef &def = missions[i];
-    if (!def.errors.empty() || def.region.empty() || _stricmp(def.region.c_str(), region.c_str()) != 0) continue;
+    if (!def.errors.empty()) continue;
     if (std::any_of(g_markers.begin(), g_markers.end(), [&](const Marker &marker) { return marker.mission == i; })) continue;
+    // Its own spot in this region, or where one of the game's quests starts
+    // (which only has a place in its own region).
+    world::Position at = def.place;
+    const std::string &quest = def.hostQuest.empty() ? def.placeQuest : def.hostQuest;
+    if (quest.empty()) {
+      if (def.region.empty() || _stricmp(def.region.c_str(), region.c_str()) != 0) continue;
+    } else if (!mission::Place(quest, !def.hostQuest.empty(), at)) {
+      // The game's quests get their objects late while a region loads, and a
+      // quest of another region never has one here: looked up again, quietly.
+      g_placed = false;
+      continue;
+    }
     const std::string name = "CMF_Marker_" + std::to_string(++g_made);
-    const uintptr_t object = Create(def.icon.c_str(), def.place, name.c_str());
+    const uintptr_t object = Create(def.icon.c_str(), at, name.c_str());
     if (object && !g_vtable) Read(object, g_vtable);
-    Log("marker for %s in %s at %.0f %.0f %.0f: %s", def.file.c_str(), region.c_str(), def.place[0], def.place[1],
-        def.place[2], object ? "placed" : "the engine did not create it (yet)");
+    Log("marker for %s in %s at %.0f %.0f %.0f: %s", def.file.c_str(), region.c_str(), at[0], at[1], at[2],
+        object ? "placed" : "the engine did not create it (yet)");
     if (object)
-      g_markers.push_back({i, object});
+      g_markers.push_back({i, object, at});
     else
       g_placed = false;
   }
@@ -88,7 +102,7 @@ int Tick(const std::vector<MissionDef> &missions, bool show) {
   if (g_markers.empty() || !world::PlayerPosition(at)) return -1;
   int hit = -1;
   for (const Marker &marker : g_markers) {
-    const world::Position &place = missions[marker.mission].place;
+    const world::Position &place = marker.at;
     const float dx = at[0] - place[0], dy = at[1] - place[1], dz = at[2] - place[2];
     if (dx * dx + dz * dz < kStartRadius * kStartRadius && dy > -kStartHeight && dy < kStartHeight)
       hit = static_cast<int>(marker.mission);
@@ -103,5 +117,14 @@ int Tick(const std::vector<MissionDef> &missions, bool show) {
 }
 
 void Reset() { RemoveAll(); }
+
+bool Spot(size_t mission, world::Position &at) {
+  for (const Marker &marker : g_markers)
+    if (marker.mission == mission) {
+      at = marker.at;
+      return true;
+    }
+  return false;
+}
 
 } // namespace cmf::markers

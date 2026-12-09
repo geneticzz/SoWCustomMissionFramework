@@ -1,0 +1,38 @@
+# Mayhem in the open field: the framework brings every fighter itself,
+# wave after wave, wherever you stand. You are not alone.
+
+name       Mayhem in the Field
+desc       A whole army against you and yours: grunts, Ologs, beasts and captains, wave after wave.
+objective  Defeat the horde
+rule       Kill_AnyEnemy        # kills by your allies count too
+count      55
+radius     1200                 # they appear 12 metres out
+time       900
+leave      15000
+
+# Your side. Allies stand close to you and are not counted. One that waits
+# for kills (after=) has to stand below the waves that bring those kills.
+ally       captain x3                       # your own captains of this region
+ally       Gondorian_Soldier x4
+ally       Gondorian_Soldier_Archer x2
+
+# The horde.
+wave       Orc_Infantry x10
+wave       Orc_Archer x5
+ally       Warg_Tamed x2 after=10           # two caragors
+wave       Orc_Defender x5 after=6
+wave       Orc_Berserker x5 after=12
+wave       Orc_Spearman x5 after=12
+ally       Troll_Tame after=30              # a graug
+wave       Warg_Brown x4 after=20           # caragors
+wave       OlogHai_Infantry x3 after=25
+wave       captain x2 after=30              # captains of the region's army
+wave       Goblin x10 after=32              # ghuls
+wave       Orc_Infantry_Tough x6 after=40
+wave       Troll_Cave after=45              # a graug
+wave       captain x3 after=48
+wave       Warg_Fire x3 after=50
+wave       FellBeast after=52               # a drake
+
+reward     mirian 5000
+reward     item PC_Mirian_Comb_TribeBattle

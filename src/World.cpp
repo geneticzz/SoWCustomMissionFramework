@@ -6,7 +6,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <unordered_map>
+#include <utility>
 
 namespace cmf::world {
 namespace {
@@ -24,6 +28,24 @@ constexpr uintptr_t kObjectSetOffset = 3928;         // world manager -> the obj
 constexpr uintptr_t kRemoveFromWorldSlot = 216;      // an object's virtual
 constexpr uint32_t kRootRva = 0x26FFAA8;             // -> game root; +0x6C68 faction manager; its +432 the region record
 constexpr uintptr_t kFactionManagerOffset = 0x6C68, kRegionOffset = 432;
+// What a character looks like comes in bundles the game loads on demand.
+constexpr uintptr_t kBundleTrackerOffset = 2152, kRefreshListOffset = 0x8E8; // in the world manager
+constexpr uint32_t kResolveModelRva = 0x16680C;      // (spawn template) -> character model
+constexpr uint32_t kResolveBundleRva = 0x166680;     // (character model) -> its bundle record, or 0
+constexpr uint32_t kBundleLoadedRva = 0x1665B4;      // (tracker, bundle) -> bool
+constexpr uint32_t kBundleRequestRva = 0x4B6204;     // (tracker, bundle)
+constexpr uint32_t kRefreshListAddRva = 0x1156BDC;   // (list, &bundle): the game keeps a bundle it was asked for
+constexpr uint64_t kBundleRetryMs = 250;
+// The armies: faction manager +0x80 a table of 16-byte entries (+8 an army
+// object), its count behind it; an army's members are a pointer vector at
+// +0x18. +440 is the army record of the region the player is in.
+constexpr uintptr_t kArmyTableOffset = 0x80, kArmyMembersOffset = 0x18, kRegionArmyOffset = 440;
+constexpr uintptr_t kMemberNpcOffset = 72, kMemberArmyOffset = 0x178, kMemberLevelOffset = 0x4B8,
+                    kMemberFlagsOffset = 0x508, kMemberModelOffset = 632;
+constexpr uint64_t kMemberDead = 1ull << 2, kMemberFollower = 1ull << 27, kMemberSpy = 1ull << 28,
+                   kMemberBodyguard = 1ull << 29;
+constexpr uint32_t kMemberTemplateRva = 0x115F788;   // (member) -> his spawn template
+constexpr uint32_t kSpawnMemberRva = 0x1A927F8;      // (request) -> NPC; binds name, looks and level itself
 constexpr uintptr_t kEconomyOffset = 9032;            // player -> economy
 constexpr uint32_t kCurrencyStatRva = 0x1BCAF30;      // (economy) -> the Mirian stat
 constexpr uint32_t kStatRecordRva = 0x36A17C;         // (economy, stat) -> record; +32 the count
@@ -46,6 +68,80 @@ uintptr_t SpawnGuarded(uintptr_t context, SpawnTransform *transform, uintptr_t e
     return npc ? npc : handle;
   } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+
+uintptr_t WorldManager() {
+  uintptr_t manager = 0;
+  const uintptr_t global = At(kWorldRva);
+  return global && Read(global, manager) ? manager : 0;
+}
+
+uintptr_t ModelOf(uintptr_t spawnTemplate) {
+  __try {
+    return Call<uintptr_t>(kResolveModelRva, spawnTemplate);
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// The bundle a model still waits for; 0 when it has none or it is loaded.
+uintptr_t MissingBundle(uintptr_t world, uintptr_t model) {
+  __try {
+    const uintptr_t bundle = model ? Call<uintptr_t>(kResolveBundleRva, model) : 0;
+    return bundle && !Call<bool>(kBundleLoadedRva, world + kBundleTrackerOffset, bundle) ? bundle : 0;
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+void RequestBundle(uintptr_t world, uintptr_t bundle) {
+  __try {
+    Call<void>(kBundleRequestRva, world + kBundleTrackerOffset, bundle);
+    Call<void>(kRefreshListAddRva, world + kRefreshListOffset, &bundle);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+bool ModelLoaded(uintptr_t world, uintptr_t model) {
+  const uintptr_t bundle = MissingBundle(world, model);
+  if (!bundle) return true;
+  static std::unordered_map<uintptr_t, uint64_t> asked;
+  const uint64_t now = GetTickCount64();
+  uint64_t &last = asked[bundle];
+  if (!last || now - last >= kBundleRetryMs) {
+    last = now;
+    RequestBundle(world, bundle);
+  }
+  return false;
+}
+
+bool CanLoad() {
+  for (const uint32_t address : {kResolveModelRva, kResolveBundleRva, kBundleLoadedRva, kBundleRequestRva, kRefreshListAddRva})
+    if (!Rva(address)) return false;
+  return true;
+}
+
+// What the game's own summon of an army member takes.
+struct alignas(16) MemberSpawnRequest {
+  uint8_t reserved[56];
+  uintptr_t member;
+  uint8_t transform[28];
+  char tag[64];
+  uint32_t padding;
+  uintptr_t callback;
+  uint32_t callbackId;
+  uint8_t flag;
+};
+static_assert(offsetof(MemberSpawnRequest, member) == 56 && offsetof(MemberSpawnRequest, transform) == 64 &&
+              offsetof(MemberSpawnRequest, tag) == 92 && offsetof(MemberSpawnRequest, callback) == 160 &&
+              offsetof(MemberSpawnRequest, flag) == 172 && sizeof(MemberSpawnRequest) == 176);
+
+uintptr_t MemberTemplate(uintptr_t member) {
+  __try {
+    return Call<uintptr_t>(kMemberTemplateRva, member);
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+uintptr_t SpawnMemberGuarded(MemberSpawnRequest *request) {
+  __try {
+    return Call<uintptr_t>(kSpawnMemberRva, request);
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
 } // namespace
 
 uintptr_t Player() {
@@ -59,7 +155,24 @@ bool PlayerPosition(Position &position) {
   return player && Read(player + kPositionOffset, position);
 }
 
+bool Teleport(const Position &to) {
+  // CCharacter.TeleportToPoint: virtual +0x370 of the character, (x, y, z).
+  uintptr_t vtable = 0, teleport = 0;
+  const uintptr_t player = Player();
+  if (!player || !Read(player, vtable) || !vtable || !Read(vtable + 0x370, teleport) || !teleport) return false;
+  __try {
+    reinterpret_cast<void(__fastcall *)(uintptr_t, float, float, float)>(teleport)(player, to[0], to[1], to[2]);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 uintptr_t Enemy(const char *name) { return db::Record("AI/Templates", name); }
+
+bool EnemyLoaded(uintptr_t enemy) {
+  const uintptr_t world = WorldManager();
+  // Where the game cannot be asked, the spawn goes ahead as it did before.
+  return !enemy || !world || !CanLoad() || ModelLoaded(world, ModelOf(enemy));
+}
 
 uintptr_t Spawn(uintptr_t enemy, const Position &at) {
   uintptr_t manager = 0, context = 0;
@@ -161,6 +274,65 @@ bool RemoveObject(uintptr_t object) {
     reinterpret_cast<void(__fastcall *)(uintptr_t)>(remove)(object);
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+std::vector<uintptr_t> Captains(bool followers) {
+  std::vector<std::pair<uint32_t, uintptr_t>> found;
+  std::vector<uintptr_t> armies;
+  uintptr_t root = 0, manager = 0, regionArmy = 0, table = 0;
+  uint32_t count = 0;
+  const uintptr_t global = At(kRootRva);
+  if (!global || !Read(global, root) || !root || !Read(root + kFactionManagerOffset, manager) || !manager ||
+      !Read(manager + kRegionArmyOffset, regionArmy) || !regionArmy || !Read(manager + kArmyTableOffset, table) ||
+      !table || !Read(manager + kArmyTableOffset + 8, count) || count > 1024)
+    return {};
+  for (uint32_t i = 0; i < count; ++i) {
+    uintptr_t army = 0, begin = 0, end = 0;
+    if (!Read(table + 16ull * i + 8, army) || !army || std::find(armies.begin(), armies.end(), army) != armies.end())
+      continue;
+    armies.push_back(army);
+    if (!Read(army + kArmyMembersOffset, begin) || !Read(army + kArmyMembersOffset + 8, end) || end < begin ||
+        (end - begin) % sizeof(uintptr_t) != 0 || (end - begin) / sizeof(uintptr_t) > 65536)
+      continue;
+    for (uintptr_t at = begin; at < end; at += sizeof(uintptr_t)) {
+      uintptr_t member = 0, army2 = 0, npc = 0;
+      uint64_t flags = 0;
+      uint32_t level = 0;
+      // Seen in a region the player holds: his own captains all have a row
+      // and an assignment, the enemy's mostly neither. So neither is asked for.
+      if (!Read(at, member) || !member || !Read(member + kMemberArmyOffset, army2) || army2 != regionArmy ||
+          !Read(member + kMemberFlagsOffset, flags) || (flags & (kMemberDead | kMemberSpy | kMemberBodyguard)) ||
+          ((flags & kMemberFollower) != 0) != followers || !Read(member + kMemberNpcOffset, npc) || npc ||
+          !Read(member + kMemberLevelOffset, level))
+        continue;
+      found.emplace_back(level, member);
+    }
+  }
+  std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+  std::vector<uintptr_t> captains;
+  for (const auto &entry : found) captains.push_back(entry.second);
+  return captains;
+}
+
+int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc) {
+  npc = 0;
+  const uintptr_t world = WorldManager();
+  uintptr_t live = 0, model = 0;
+  if (!world || !CanLoad() || !At(kMemberTemplateRva) || !At(kSpawnMemberRva) ||
+      !Read(captain + kMemberNpcOffset, live) || live || !Read(captain + kMemberModelOffset, model))
+    return 0;
+  const uintptr_t spawnTemplate = MemberTemplate(captain);
+  if (!spawnTemplate) return 0;
+  // He is made from the template and then given his own model: both must be there.
+  const bool templateReady = ModelLoaded(world, ModelOf(spawnTemplate)), ownReady = ModelLoaded(world, model);
+  if (!templateReady || !ownReady) return -1;
+  MemberSpawnRequest request{};
+  const SpawnTransform transform{at[0], at[1], at[2], 0, 1058642330ULL, 1061997773U};
+  request.member = captain;
+  std::memcpy(request.transform, &transform, sizeof(request.transform));
+  std::memcpy(request.tag, "SummonReqFM", sizeof("SummonReqFM"));
+  npc = SpawnMemberGuarded(&request);
+  return npc && Read(captain + kMemberNpcOffset, live) && live == npc ? 1 : 0;
 }
 
 } // namespace cmf::world

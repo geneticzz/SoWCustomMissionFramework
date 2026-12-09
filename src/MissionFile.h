@@ -16,9 +16,10 @@
 namespace cmf {
 
 struct MissionWave {
-  std::string enemy; // name of an enemy entry (a record of the game's AI/Templates list)
+  std::string enemy; // an entry of the game's AI/Templates list, or `captain`: one of the region's captains
   int count = 1;     // how many
   int after = 0;     // the wave appears once this many kills are counted (0: at the start)
+  bool ally = false; // an `ally` line: fighters on the player's side, not counted
 };
 
 struct MissionDef {
@@ -35,13 +36,17 @@ struct MissionDef {
   std::string region;                   // the region the mission's marker stands in (its record name); empty: no marker
   std::array<float, 3> place{};         // the marker's x, y (up), z in centimetres
   std::string icon = "QuestSide_Blade"; // the marker's look: a record of Interface/NavMarkerTypes
+  std::string placeQuest;               // instead of region and place: a quest of the game (Quest/Quests) whose start point is the marker's
+  std::string hostQuest;                // a quest of the game the mission runs on: its place, its intro, its own enemies
+  bool ownRule = false;                 // the file has a `rule` line
   std::vector<std::string> errors;      // "line 4: ..." messages; empty means the mission is usable
 
-  // count, or the sum of the wave counts when count is 0
+  // count, or the sum of the enemy wave counts when count is 0
   int Target() const {
     if (count > 0) return count;
     int sum = 0;
-    for (const MissionWave &wave : waves) sum += wave.count;
+    for (const MissionWave &wave : waves)
+      if (!wave.ally) sum += wave.count;
     return sum;
   }
 };
@@ -50,7 +55,7 @@ namespace mission_file {
 
 inline constexpr int kMaxCount = 255; // the most a mission counts: the game keeps an objective's progress in one byte
 inline constexpr int kMaxCoordinate = 10000000; // centimetres from the region's origin
-inline constexpr size_t kMaxWaves = 20;
+inline constexpr size_t kMaxWaves = 40; // wave and ally lines together
 inline constexpr int kMaxWaveCount = 50; // enemies in one wave
 inline constexpr size_t kMaxRewardItems = 10;
 
@@ -164,31 +169,35 @@ struct Parser {
     }
   }
 
-  // <enemy> [x<n>] [after=<k>]
-  void Wave(std::string_view rest) {
-    static constexpr std::string_view kExample = ". Write it like: wave Orc_Infantry x3 after=2";
-    if (rest.empty()) return Fail(Join("'wave' has nothing after it", kExample));
+  // <name> [x<n>] [after=<k>], for a `wave` and for an `ally` line
+  void Wave(std::string_view rest, bool ally) {
+    const std::string_view example =
+        ally ? ". Write it like: ally Gondorian_Soldier x3 after=2" : ". Write it like: wave Orc_Infantry x3 after=2";
+    const std::string_view what = ally ? "this ally line" : "this wave";
+    if (rest.empty()) return Fail(Join(ally ? "'ally'" : "'wave'", " has nothing after it", example));
     if (def.waves.size() >= kMaxWaves)
-      return Fail(Join("a mission has at most ", std::to_string(kMaxWaves), " waves"));
+      return Fail(Join("a mission has at most ", std::to_string(kMaxWaves), " wave and ally lines"));
     MissionWave wave;
+    wave.ally = ally;
     wave.enemy = TakeWord(rest);
     if (WaveCount(wave.enemy) || Lower(wave.enemy).starts_with("after="))
-      return Fail(Join("this wave has no enemy name", kExample));
+      return Fail(Join(what, ally ? " has no name" : " has no enemy name", example));
     bool hasCount = false, hasAfter = false;
     while (!rest.empty()) {
       const std::string_view word = TakeWord(rest);
       if (Lower(word).starts_with("after=")) {
-        if (hasAfter) return Fail("this wave has 'after=' twice");
+        if (hasAfter) return Fail(Join(what, " has 'after=' twice"));
         hasAfter = true;
         if (!Number("'after='", "", word.substr(6), 0, kMaxCount, wave.after)) return;
       } else if (const std::optional<long long> count = WaveCount(word)) {
-        if (hasCount) return Fail("this wave has two counts");
+        if (hasCount) return Fail(Join(what, " has two counts"));
         hasCount = true;
         if (*count < 1 || *count > kMaxWaveCount)
-          return Fail(Join("a wave has from 1 to ", std::to_string(kMaxWaveCount), " enemies, not '", word, "'"));
+          return Fail(Join(ally ? "an ally line" : "a wave", " has from 1 to ", std::to_string(kMaxWaveCount),
+                           ally ? " fighters, not '" : " enemies, not '", word, "'"));
         wave.count = static_cast<int>(*count);
       } else {
-        return Fail(Join("did not understand '", word, "' in this wave", kExample));
+        return Fail(Join("did not understand '", word, "' in ", what, example));
       }
     }
     def.waves.push_back(std::move(wave));
@@ -213,6 +222,16 @@ struct Parser {
     if (!rest.empty()) return Fail(Join("did not understand '", rest, "' after the three numbers of 'marker'"));
     def.region = region;
     def.place = place;
+  }
+
+  // One word: the name of a quest of the game.
+  void QuestKey(std::string_view key, std::string_view value, std::string &out) {
+    if (!Once(key)) return;
+    if (value.empty()) return Fail(Join("'", key, "' has nothing after it. Write it like: ", key, " DE_Execution_00"));
+    std::string_view rest = value;
+    const std::string_view word = TakeWord(rest);
+    if (!rest.empty()) return Fail(Join("'", key, "' takes one word, the name of one of the game's quests, not '", value, "'"));
+    out = word;
   }
 
   // mirian <n> | item <name>
@@ -253,6 +272,7 @@ struct Parser {
       TextKey("objective", value, def.objective);
     } else if (key == "rule") {
       TextKey("rule", value, def.rule);
+      def.ownRule = true;
     } else if (key == "count") {
       countBad = !NumberKey("count", "", value, 0, kMaxCount, def.count) || countBad;
     } else if (key == "time") {
@@ -266,19 +286,23 @@ struct Parser {
       if (distance > 0 && distance < 500)
         return Fail(Join("'leave' must be 0 (no limit) or from 500 to 100000 centimetres, not ", value));
       def.leaveDistance = distance;
-    } else if (key == "wave") {
+    } else if (key == "wave" || key == "ally") {
       const size_t before = errors.size();
-      Wave(value);
+      Wave(value, key == "ally");
       waveBad = waveBad || errors.size() != before;
     } else if (key == "marker") {
       Marker(value);
     } else if (key == "icon") {
       TextKey("icon", value, def.icon);
+    } else if (key == "place") {
+      QuestKey("place", value, def.placeQuest);
+    } else if (key == "host") {
+      QuestKey("host", value, def.hostQuest);
     } else if (key == "reward") {
       Reward(value);
     } else {
       Fail(Join("unknown key '", key,
-                "'. The keys are name, desc, objective, count, rule, wave, time, leave, radius, reward, marker, icon"));
+                "'. The keys are name, desc, objective, count, rule, wave, ally, time, leave, radius, reward, marker, place, icon, host"));
     }
   }
 
@@ -291,17 +315,32 @@ struct Parser {
         const MissionWave &wave = def.waves[i];
         const std::string after = "after=" + std::to_string(wave.after);
         line = waveLines[i];
-        if (wave.after > above) {
+        if (wave.after > above && def.hostQuest.empty()) {
           Fail(Join(after, " is too high: the waves above this line only add up to ", std::to_string(above)));
         } else if (def.count > 0 && wave.after >= def.count) {
           Fail(Join(after, " is too high: 'count' ends the mission at ", std::to_string(def.count)));
         }
+        if (wave.ally) continue;
         above += wave.count;
         if (def.count == 0 && !countBad && above > kMaxCount && above - wave.count <= kMaxCount)
           Fail(Join("with this wave the mission has ", std::to_string(above), " enemies to defeat, and ",
                     std::to_string(kMaxCount), " is the most it can count. Use fewer, or set 'count'"));
       }
     }
+    // One spot a mission: every `marker`, `place` or `host` after the first is one too many.
+    std::string_view firstSpot;
+    int firstSpotLine = 0;
+    for (const auto &[key, at] : set)
+      if ((key == "marker" || key == "place" || key == "host") && (!firstSpotLine || at < firstSpotLine)) {
+        firstSpot = key;
+        firstSpotLine = at;
+      }
+    for (const auto &[key, at] : set)
+      if ((key == "marker" || key == "place" || key == "host") && at != firstSpotLine) {
+        line = at;
+        Fail(Join("a mission has one spot: there is a '", firstSpot, "' on line ", std::to_string(firstSpotLine),
+                  " already. Remove one of the two lines"));
+      }
     std::stable_sort(errors.begin(), errors.end(), [](const Error &a, const Error &b) { return a.line < b.line; });
     for (const Error &error : errors) def.errors.push_back(Join("line ", std::to_string(error.line), ": ", error.text));
     if (!anyLine) {
@@ -310,7 +349,8 @@ struct Parser {
     }
     for (const char *key : {"name", "objective"})
       if (!IsSet(key)) def.errors.push_back(Join("there is no '", key, "' line"));
-    if (def.waves.empty() && !waveBad && def.count == 0 && !countBad)
+    // A hosted mission may leave the counting to the game's quest.
+    if (def.Target() == 0 && def.hostQuest.empty() && !waveBad && !countBad)
       def.errors.emplace_back("nothing to count: add a 'wave' line, or a 'count' line above 0");
   }
 };

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace cmf::world {
 
@@ -11,11 +12,25 @@ using Position = std::array<float, 3>; // x, y (up), z in centimetres
 // The player's body, or 0 while no save is loaded.
 uintptr_t Player();
 bool PlayerPosition(Position &position);
+// Puts the player somewhere else in the region at once.
+bool Teleport(const Position &to);
 
 // An enemy entry by name (a record of AI/Templates), or 0.
 uintptr_t Enemy(const char *name);
+// Whether the game has what the entry looks like in memory. When not, it is
+// asked to load it: ask again a little later. Common orcs always are; beasts
+// and special characters often are not.
+bool EnemyLoaded(uintptr_t enemy);
 // One enemy at a place; the NPC, or 0 when the game refused.
 uintptr_t Spawn(uintptr_t enemy, const Position &at);
+// The living captains of the region's army who have no body in the world
+// now, strongest first: the player's own (followers) or the enemy's. Spies
+// and bodyguards are left out.
+std::vector<uintptr_t> Captains(bool followers);
+// Brings one of them to a place, with his own name, looks and level. 1: he
+// stands there (`npc`), 0: the game refused, -1: his looks are still
+// loading, ask again.
+int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc);
 // False for a dead or removed NPC, and for a bad pointer.
 bool Alive(uintptr_t npc);
 // Asks the game to take the NPC away once the player does not see it.

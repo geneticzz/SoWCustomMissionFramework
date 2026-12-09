@@ -61,7 +61,8 @@ Every line is a key, then a space, then its value.
 | `name` | The mission's title. Needed. | |
 | `objective` | The goal the game shows on screen while you play. Needed. | |
 | `desc` | A longer description. | |
-| `wave` | A group of enemies. See below. | 1 to 50 enemies, 20 waves |
+| `wave` | A group of enemies. See below. | 1 to 50 enemies |
+| `ally` | A group of fighters on your side. See below. | 1 to 50 fighters; 40 `wave` and `ally` lines together |
 | `count` | How many kills end the mission. | 1 to 255 |
 | `rule` | What counts as a kill. | a name from `rules.md` |
 | `time` | Time limit in seconds. The mission fails when it runs out. | up to 3600 |
@@ -70,7 +71,9 @@ Every line is a key, then a space, then its value.
 | `reward mirian` | Mirian paid when you win. | up to 1000000 |
 | `reward item` | An item handed out when you win. | 10 items |
 | `marker` | Gives the mission a quest marker in the world: a region and a spot in it. See below. | |
+| `place` | Instead of `marker`: the marker stands where one of the game's own missions starts. See below. | the name of one of the game's quests |
 | `icon` | The look of the marker. | a name from `icons.md`, normally `QuestSide_Blade` |
+| `host` | Runs the mission on one of the game's own missions: its place, its intro, its own enemies. See below. | the name of one of the game's quests |
 
 Distances are in centimetres: 100 is one metre. Leave `time` or `leave` out,
 or set them to 0, for no limit.
@@ -90,6 +93,38 @@ or set them to 0, for no limit.
 write the waves in the order they appear.
 
 Enemies appear on a ring around you. `radius` sets its size.
+
+Some names in `enemies.md` are the game's own words for its beasts: `Warg`
+is a caragor, `Troll` a graug, `Goblin` a ghul, `FellBeast` a drake. What an
+enemy looks like may have to be loaded first, so a beast can appear a few
+seconds after the orcs of the same wave.
+
+Instead of a name you can write `captain`:
+
+    wave captain x2 after=10
+
+That calls real captains of the army of the region you are in, the strongest
+first, with their names, traits and levels. Only captains who are free come:
+alive, not on a mission, not already in the world. If the region has fewer
+than you ask for, fewer come, so give such a mission a `count` it can reach
+without them. They are the game's real captains: what happens to them in the
+fight stays.
+
+### ally
+
+    ally Gondorian_Soldier x4
+    ally Warg_Tamed x2 after=10
+    ally captain x3
+
+An `ally` line reads like a `wave` line, but these fighters are on your
+side. They appear close to you and are not counted. Use the names of
+friendly characters: the Gondor soldiers, the tamed beasts (`Warg_Tamed`,
+`Troll_Tame`, `Goblin_Tame`). `ally captain` calls your own captains of the
+region. An ally that waits for kills (`after=`) has to stand below the waves
+that bring those kills.
+
+With allies in the fight, use `rule Kill_AnyEnemy`: it counts every enemy
+that dies, not only the ones you kill yourself.
 
 ### count and rule
 
@@ -145,12 +180,51 @@ height. You don't work them out yourself:
 A position belongs to one place in one region, so the three example missions
 have no `marker` line. Add your own the same way.
 
+Instead of numbers you can name one of the game's own missions, and the
+marker stands where that one starts: an outpost, a pit, a camp.
+
+    place DE_TribeFight_Slaughter_00
+
+The names are in `hosts.md`, by region. The `places` command (see "Commands
+for authors") writes the ones of the region you are in into the log, with
+their positions. A mission has a
+`marker` or a `place`, not both. In another region the mission is in the
+pause menu only.
+
+Picked from the pause menu, a mission with a spot takes you there first.
+
 `icon` picks the look of the marker:
 
     icon QuestVendetta
 
 Without it the marker is `QuestSide_Blade`. The names are in `icons.md`.
 An `icon` line does nothing in a mission that has no `marker`.
+
+## Run it on one of the game's own missions
+
+    host DE_SC_OP1_KillSpearmen
+
+With a `host` line the mission does not happen where you stand. It runs on
+a mission the game already has at that place, for example one of the outpost
+missions ("kill so many of them and the chief comes out"). The game takes
+you there, plays that mission's own start, brings its own enemies and, when
+it has one, its captain. Your file changes what it names:
+
+- `name`, `desc` and `objective` replace the mission's texts.
+- `count` and `rule` change its first goal. Leave them out and it keeps its
+  own.
+- `reward item` replaces its item reward, `reward mirian` is paid on top.
+- `wave` and `ally` lines add fighters of your own around you. They are not
+  needed: the host brings its own. A wave may wait (`after=`) for more kills
+  than your own waves add up to, because the host's enemies count too.
+
+The names are in `hosts.md`, by region; the `places` command lists the ones
+of the region you are in.
+The outpost missions are called `<region>_SC_OP<number>_...`. When the host
+you name belongs to another region, the framework picks a mission of the
+same kind in the region you are in, at random, and says in the log which.
+
+A mission has a `marker`, a `place` or a `host`, not more than one.
 
 ## Test it
 
@@ -202,6 +276,7 @@ has to say goes into the log.
 | `status` | The state of the running mission, and where you stand. |
 | `list AI/Templates` | Writes the names of one of the game's lists into the log. `Quest/AutoObjectives` and `Interface/NavMarkerTypes` are the lists behind `rules.md` and `icons.md`. |
 | `icon QuestVendetta` | Puts a marker of that kind where you stand, to look at it. It stays until you leave the region. |
+| `places` | Writes the names for `place` into the log: where the game's own missions start in this region. |
 
 ## Share it
 

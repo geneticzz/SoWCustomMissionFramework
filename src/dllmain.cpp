@@ -34,6 +34,7 @@ std::vector<MissionDef> g_missions;
 std::wstring g_stamp;   // the mission folder as last read: names and write times
 bool g_menuStale = true;
 int g_picked = -1;      // the menu item to act on once the menus are closed
+bool g_pickedFromMenu = false;
 bool g_wasRunning = false;
 std::string g_notice;   // why the last pick did not start
 uintptr_t g_player = 0;
@@ -84,6 +85,8 @@ void PublishMenu() {
                                           : "This mission cannot start: " + def.errors.front();
     if (def.errors.empty() && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian.";
     if (def.errors.empty() && !def.region.empty()) help += " Its marker is in " + def.region + ".";
+    if (def.errors.empty() && !def.placeQuest.empty()) help += " It starts where the game's " + def.placeQuest + " does.";
+    if (def.errors.empty() && !def.hostQuest.empty()) help += " It runs on the game's " + def.hostQuest + ".";
     items.push_back({Widen(def.name.empty() ? def.file : def.name), Widen(help)});
   }
   items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
@@ -95,8 +98,8 @@ void PublishMenu() {
   g_menuStale = false;
 }
 
-void StartMission(const MissionDef &def) {
-  const std::string wrong = mission::Start(def);
+void StartMission(const MissionDef &def, bool travel) {
+  const std::string wrong = mission::Start(def, travel);
   g_notice = wrong.empty() ? std::string() : def.file + " did not start: " + wrong + ".";
   Log("start %s: %s", def.file.c_str(), wrong.empty() ? "started" : wrong.c_str());
   g_menuStale = true;
@@ -108,10 +111,11 @@ void LogPosition() {
     Log("where you stand: marker %s %.0f %.0f %.0f", world::Region().c_str(), at[0], at[1], at[2]);
 }
 
-// A pick from the menu, or a marker the player walked into.
-void Act(size_t item) {
+// A pick from the menu (the player is taken to the mission's spot), or a
+// marker the player walked into.
+void Act(size_t item, bool fromMenu) {
   if (item < g_missions.size())
-    StartMission(g_missions[item]);
+    StartMission(g_missions[item], fromMenu);
   else if (item == g_missions.size())
     mission::Fail();
   else
@@ -134,7 +138,7 @@ void Commands() {
     if (verb == "start") {
       const auto def = std::find_if(g_missions.begin(), g_missions.end(), [&](const MissionDef &m) { return m.file == rest; });
       if (def != g_missions.end())
-        StartMission(*def);
+        StartMission(*def, true);
       else
         Log("no mission file called %s", rest.c_str());
     } else if (verb == "fail") {
@@ -148,6 +152,12 @@ void Commands() {
       Log("running %d (%s), state %d, progress %d of %d, menu depth %d, last: %s", status.running, status.name.c_str(),
           status.state, status.progress, status.target, menu::Depth(), status.last.c_str());
       LogPosition();
+    } else if (verb == "places") {
+      // Where the game's own quests start in this region: names for `place`.
+      auto places = mission::Places();
+      std::sort(places.begin(), places.end());
+      for (const auto &[name, at] : places) Log("  place %s   (%.0f %.0f %.0f)", name.c_str(), at[0], at[1], at[2]);
+      Log("%zu quests of the game have a place in %s", places.size(), world::Region().c_str());
     } else if (verb == "icon") {
       // A marker of that type where the player stands, to look at. It stays
       // until the region is left.
@@ -173,9 +183,15 @@ void OnGameThread() {
   if (g_wasRunning && !running) g_menuStale = true; // the last result changed
   g_wasRunning = running;
 
-  if (const int clicked = menu::ConsumeClicked(); clicked >= 0) g_picked = clicked;
+  if (const int clicked = menu::ConsumeClicked(); clicked >= 0) {
+    g_picked = clicked;
+    g_pickedFromMenu = true;
+  }
   const int reached = markers::Tick(g_missions, player && !running);
-  if (reached >= 0 && g_picked < 0 && inWorld && menu::Depth() == 0) g_picked = reached;
+  if (reached >= 0 && g_picked < 0 && inWorld && menu::Depth() == 0) {
+    g_picked = reached;
+    g_pickedFromMenu = false;
+  }
   if (g_picked >= 0) {
     if (now < g_nextMenuStep) return; // the menu animates between layers
     if (menu::Depth() > 0) {
@@ -183,7 +199,7 @@ void OnGameThread() {
       g_nextMenuStep = now + kMenuStepMs;
       return;
     }
-    Act(static_cast<size_t>(g_picked));
+    Act(static_cast<size_t>(g_picked), g_pickedFromMenu);
     g_picked = -1;
   }
   if (now >= g_nextCommand) {

@@ -188,6 +188,48 @@ byte `+1047`, which `0x1CD0C8` sets from a HUD state match, and stock quest
 markers belong to a `QuestTrigger` object (class definition `0x26748D0`)
 with a quest record behind it.
 
+## Fighters
+
+What a character looks like comes in bundles the game loads on demand. Before
+a spawn the framework resolves the entry's model (`0x16680C`) and its bundle
+(`0x166680`), asks the tracker at world manager `+2152` whether it is loaded
+(`0x1665B4`) and, when not, requests it (`0x4B6204`) and registers it for
+refresh (`0x1156BDC`, list at world manager `+0x8E8`). A fighter waits up to
+12 seconds for that. A spot the game turns down is tried twice more, closer
+to the player.
+
+Captains: the armies are in the faction manager (`*(root + 0x6C68)`): `+0x80`
+a table of 16-byte entries (`+8` an army object) with its count behind it,
+an army's members a pointer vector at `+0x18`, `+440` the army record of the
+loaded region. A member: `+0x178` his army, `+0x508` flags (bit 2 dead, 27
+follower, 28 spy, 29 bodyguard), `+0x4B8` level, `+72` his body in the world,
+`+632` his own model. One is brought into the world with the game's summon
+(`0x1A927F8`, a 176-byte request: member at `+56`, transform at `+64`, the
+tag `SummonReqFM` at `+92`) once the bundles of his template (`0x115F788`)
+and of his own model are loaded.
+
+## Hosted missions
+
+With a `host` line the mission runs on one of the game's own quests instead
+of the test quest: its record is rewritten (texts, and only what the file
+sets of rule, count and item reward) and its own quest object is started
+after the player was taken to its trigger (quest `+384`, position `+0xAC`;
+teleport = the character's virtual `+0x370`). The stock script then does the
+rest. Seen in the game: an outpost mission (`SpawnCondition` type) goes
+through states 3, 4, 11 to 16, 17 this way.
+
+Such a quest gets its captains from the Nemesis event that offers it, which
+a start on demand does not have. So the framework fills the quest's job list
+(`+0x1C8`; made with `0x3DE238` and `0x6204FC` when missing) itself with
+`0x4FC51C(list, member, job record, 0, 0)` and clears the byte at `+1171` so
+the game does not refill it. The jobs are the `JobsToFill` of the quest's
+`JobSetupSimple`, or the `Quest/Jobs/Definition` record named like its
+`JobSetup` (the outposts' `SC_Warchief`). Without this the chief never came
+(seen in the game); with it: not tried yet.
+
+A host that belongs to another region is replaced by a quest of the same
+type in the loaded region that has an object and is not running.
+
 ## Addresses
 
 `src/AddressPatterns.inc` has one row per address: the Steam address, a byte

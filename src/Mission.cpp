@@ -8,9 +8,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <vector>
 
 namespace cmf::mission {
@@ -23,6 +25,14 @@ using namespace cmf::rec;
 constexpr uintptr_t kTableOffset = 24, kEntrySize = 64, kEntryQuestOffset = 40, kEntrySavedOffset = 52;
 constexpr uintptr_t kQuestStateOffset = 296, kQuestPendingOffset = 300, kQuestRecordOffset = 600;
 constexpr uintptr_t kQuestObjectivesOffset = 392; // +8: first objective entry; its +28: progress
+constexpr uintptr_t kQuestTriggerOffset = 384, kObjectPositionOffset = 0xAC; // the quest's start trigger; where a world object stands
+// A quest's captains: +0x1C8 its job list (made when it has none), filled by
+// the game from the Nemesis event that offers the quest. A quest started on
+// demand has no such event, so the list is filled here, and the byte at
+// +1171 off keeps the game from filling it again.
+constexpr uintptr_t kQuestJobsOffset = 0x1C8, kQuestRefillJobsOffset = 1171;
+constexpr uint32_t kAllocateRva = 0x3DE238, kJobListInitRva = 0x6204FC;
+constexpr uint32_t kAssignJobRva = 0x4FC51C; // (job list, member, job record, henchman, flag): appends
 constexpr uint32_t kQuestOfRecordRva = 0x4FA558;     // (record) -> its quest object
 constexpr uint32_t kStartQuestRva = 0x19F060C;       // ActivateBypassTrigger(quest)
 constexpr uint32_t kDisplayObjectiveRva = 0x7D3B84;  // (quest, objective record, visible)
@@ -33,6 +43,11 @@ constexpr uint32_t kNameProperty = 0x87B8EE23, kTypeProperty = 0x9E810EAA; // pr
 
 constexpr int kInactive = 0, kActive = 17, kCompleted = 20;
 constexpr uint64_t kSettleMs = 300, kStartTimeoutMs = 30000, kStuckMs = 30000;
+constexpr uint64_t kLoadWaitMs = 12000; // how long a fighter may wait for its looks to load
+constexpr uint64_t kTravelMs = 1500;    // after taking the player to the mission's spot
+constexpr float kTravelFrom = 1500.0f;  // centimetres: closer than this, the player is there already
+constexpr int kPreActivate = 2;         // up to this state a quest has not started
+constexpr int kPlacedPerPass = 2;       // fighters put into the world in one pass
 constexpr const char *kDonor = "DEBUGTEST", *kQuestType = "TribeFight";
 constexpr const char *kNameKey = "CMF_QUEST_NAME", *kDescKey = "CMF_QUEST_DESC", *kObjectiveKey = "CMF_QUEST_OBJECTIVE";
 
@@ -42,7 +57,8 @@ struct Edit {
 };
 
 struct Run {
-  enum class Phase { Idle, Settle, Running } phase = Phase::Idle;
+  enum class Phase { Idle, Travel, Settle, Running } phase = Phase::Idle;
+  bool hosted = false; // runs on a quest of the game, not on one of our own
   MissionDef def;
   uintptr_t quest = 0, donor = 0, objective = 0;
   std::vector<Edit> edits;
@@ -55,7 +71,19 @@ struct Run {
   const char *failed = nullptr; // why we asked the game to fail the quest
   world::Position origin{};
   std::vector<bool> waveDone;
-  std::vector<uintptr_t> enemies;
+  // One fighter still to place: an enemy entry or a captain, where, and
+  // since when it waits.
+  struct Job {
+    size_t wave;
+    uintptr_t enemy, captain;
+    world::Position at;
+    uint64_t since;
+    int tries;
+  };
+  std::deque<Job> jobs;
+  std::vector<int> wanted, placed;  // per wave: fighters queued and standing
+  std::vector<uintptr_t> captains;  // captains this mission called, so none is asked twice
+  std::vector<uintptr_t> fighters;  // everyone placed, for the clean-up
 } g_run;
 std::string g_last = "No mission has run yet.";
 int g_made = 0;
@@ -135,13 +163,15 @@ bool SetText(Record &r, uint32_t property, const char *key) {
 }
 
 // Gives the two records the mission's texts, rule, count and rewards. Empty
-// when done, else what is wrong.
+// when done, else what is wrong. A hosted mission keeps what its file does
+// not set: the game's quest stays what it is.
 std::string Rewrite() {
   const MissionDef &def = g_run.def;
+  const bool own = !g_run.hosted;
   const uintptr_t type = db::Record("Quest/Types", kQuestType);
   const uintptr_t rule = db::Record("Quest/AutoObjectives", def.rule.c_str());
-  if (!type) return "the game has no quest type TribeFight";
-  if (!rule) return "the game has no counting rule " + def.rule;
+  if (own && !type) return "the game has no quest type TribeFight";
+  if ((own || def.ownRule) && !rule) return "the game has no counting rule " + def.rule;
   std::vector<uint64_t> items;
   for (const std::string &name : def.rewardItems) {
     const uintptr_t item = db::Record("Inventory/Items", name.c_str());
@@ -153,17 +183,100 @@ std::string Rewrite() {
   strings::Set(kObjectiveKey, Widen(def.objective));
   Record *objective = Own(g_run.objective);
   Record *donor = Own(g_run.donor);
-  if (objective == nullptr || donor == nullptr) return "the game's test quest records are not as expected";
+  if (objective == nullptr || donor == nullptr) return "the quest's records are not as expected";
   bool ok = SetText(*objective, kNameProperty, kObjectiveKey);
-  ok = Set(*objective, NameHash("AutoObjective"), rule, kAllocate) && ok;
-  ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.target), kAllocate) && ok;
+  if (own || def.ownRule) ok = Set(*objective, NameHash("AutoObjective"), rule, kAllocate) && ok;
+  if (own || def.count > 0)
+    ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.target), kAllocate) && ok;
   ok = SetText(*donor, kNameProperty, kNameKey) && ok;
-  for (const char *property : {"Description", "StartPointDescription", "ShortDescription"})
-    if (FindDescriptor(*donor, NameHash(property)) != nullptr) ok = SetText(*donor, NameHash(property), kDescKey) && ok;
-  ok = Set(*donor, kTypeProperty, type, kAllocate) && ok;
+  if (own || !def.desc.empty()) {
+    for (const char *property : {"Description", "StartPointDescription", "ShortDescription"})
+      if (FindDescriptor(*donor, NameHash(property)) != nullptr) ok = SetText(*donor, NameHash(property), kDescKey) && ok;
+    // The game's quests pick their description from a list; ours is the one text.
+    for (const char *picker : {"DescriptionPicker", "StartPointDescriptionPicker", "ShortDescriptionPicker"})
+      if (FindDescriptor(*donor, NameHash(picker)) != nullptr) Clear(*donor, NameHash(picker), kAllocate);
+  }
+  if (own) ok = Set(*donor, kTypeProperty, type, kAllocate) && ok;
+  // The game's tribe fights, whose type our own quest has, end with this screen.
+  if (const uintptr_t screen = own ? db::Record("Presentation/Events", "QuestScreen_Complete_EVT") : 0)
+    if (FindDescriptor(*donor, NameHash("PresentationOnComplete")) != nullptr)
+      ok = Set(*donor, NameHash("PresentationOnComplete"), screen, kAllocate) && ok;
   if (!items.empty())
     ok = SetList(*donor, NameHash("ItemRewards"), items.data(), static_cast<uint16_t>(items.size()), kAllocate) && ok;
-  return ok ? std::string() : "a property of the test quest records could not be set";
+  return ok ? std::string() : "a property of the quest's records could not be set";
+}
+
+bool PlaceOf(uintptr_t quest, world::Position &at) {
+  uintptr_t trigger = 0;
+  if (!IsQuestObject(quest)) return false;
+  Read(quest + kQuestTriggerOffset, trigger);
+  if (!(trigger && Read(trigger + kObjectPositionOffset, at)) && !Read(quest + kObjectPositionOffset, at)) return false;
+  return at[0] != 0.0f || at[1] != 0.0f || at[2] != 0.0f;
+}
+
+// The quest a `host` line means in the loaded region: the named one when it
+// has a place here, else one of the same kind (quest type) that has, picked
+// at random and kept until the region changes. 0 when there is none.
+uintptr_t HostRecord(const std::string &name) {
+  static uintptr_t pickedIn = 0, pickedFor = 0, picked = 0;
+  const uintptr_t named = db::Record("Quest/Quests", name.c_str());
+  world::Position at{};
+  if (!named) return 0;
+  if (PlaceOf(QuestOf(named), at)) return named;
+  const uintptr_t region = world::RegionRecord();
+  if (picked && pickedIn == region && pickedFor == named && PlaceOf(QuestOf(picked), at) &&
+      QuestState(QuestOf(picked)) <= kPreActivate)
+    return picked;
+  const uint64_t kind = Get(*reinterpret_cast<const Record *>(named), kTypeProperty).First();
+  const uintptr_t manager = db::QuestManager();
+  uintptr_t entries = 0;
+  uint32_t count = 0;
+  std::vector<uintptr_t> same;
+  if (!manager || !Read(manager + kTableOffset, entries) || !Read(manager + kTableOffset + 8, count) || count > 100000)
+    return 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    uintptr_t record = 0, quest = 0;
+    if (Read(entries + kEntrySize * i, record) && record && Read(entries + kEntrySize * i + kEntryQuestOffset, quest) &&
+        PlaceOf(quest, at) && QuestState(quest) <= kPreActivate &&
+        Get(*reinterpret_cast<const Record *>(record), kTypeProperty).First() == kind)
+      same.push_back(record);
+  }
+  if (same.empty()) return 0;
+  picked = same[GetTickCount64() % same.size()];
+  pickedIn = region;
+  pickedFor = named;
+  Log("%s is not in this region: %s stands in for it", name.c_str(), db::RecordName(picked).c_str());
+  return picked;
+}
+
+// The jobs a quest of the game has for captains: the list of its simple job
+// setup, else the job that is named like its job setup (the outposts' chief).
+std::vector<uintptr_t> JobsOf(const Record &quest) {
+  std::vector<uintptr_t> jobs;
+  if (const uint64_t simple = Get(quest, NameHash("JobSetupSimple")).First()) {
+    const Values list = Get(*reinterpret_cast<const Record *>(simple), NameHash("JobsToFill"));
+    jobs.assign(list.data, list.data + list.count);
+  } else if (const uint64_t setup = Get(quest, NameHash("JobSetup")).First()) {
+    if (const uintptr_t job = db::Record("Quest/Jobs/Definition", db::RecordName(setup).c_str())) jobs.push_back(job);
+  }
+  return jobs;
+}
+
+bool AssignJobs(uintptr_t quest, const uintptr_t *jobs, const uintptr_t *members, size_t count) {
+  uintptr_t list = 0, first = 0, second = 0;
+  if (!Rva(kAllocateRva) || !Rva(kJobListInitRva) || !Rva(kAssignJobRva) || !Read(quest + kQuestJobsOffset, list)) return false;
+  __try {
+    if (!list) {
+      list = Call<uintptr_t>(kAllocateRva, size_t{96});
+      if (!list) return false;
+      Call<uintptr_t>(kJobListInitRva, list);
+      if (!Write(quest + kQuestJobsOffset, list)) return false;
+    } else if (!Read(list, first) || !Write(list + 8, first) || !Read(list + 24, second) || !Write(list + 32, second)) {
+      return false; // an old list is emptied: both of its vectors end where they begin
+    }
+    for (size_t i = 0; i < count; ++i) Call<char>(kAssignJobRva, list, members[i], jobs[i], char{0}, char{0});
+    return Write(quest + kQuestRefillJobsOffset, uint8_t{0});
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 int Progress() {
@@ -174,27 +287,75 @@ int Progress() {
              : 0;
 }
 
-void SpawnWave(size_t index) {
+bool IsCaptain(const std::string &name) { return _stricmp(name.c_str(), "captain") == 0; }
+
+// Puts a wave's fighters into the queue: enemies on the ring around the
+// player, allies close to him.
+void QueueWave(size_t index) {
   const MissionWave &wave = g_run.def.waves[index];
   world::Position at{};
-  const uintptr_t enemy = world::Enemy(wave.enemy.c_str());
-  if (!enemy || !world::PlayerPosition(at)) {
-    Log("wave %zu: %s could not be placed", index + 1, wave.enemy.c_str());
-    return;
-  }
-  int placed = 0;
-  for (int i = 0; i < wave.count; ++i) {
+  if (!world::PlayerPosition(at)) return;
+  const bool captain = IsCaptain(wave.enemy);
+  const uintptr_t enemy = captain ? 0 : world::Enemy(wave.enemy.c_str());
+  std::vector<uintptr_t> free;
+  if (captain)
+    for (const uintptr_t member : world::Captains(wave.ally))
+      if (std::find(g_run.captains.begin(), g_run.captains.end(), member) == g_run.captains.end()) free.push_back(member);
+  const float radius = static_cast<float>(g_run.def.radius) * (wave.ally ? 0.4f : 1.0f);
+  int queued = 0;
+  for (int i = 0; i < wave.count && (captain ? static_cast<size_t>(i) < free.size() : enemy != 0); ++i) {
     // Waves start at different points of the ring so they do not stack.
     const float angle = 6.2831853f * (static_cast<float>(i) + 0.5f) / static_cast<float>(wave.count) +
                         1.0471976f * static_cast<float>(index);
-    const world::Position spot{at[0] + std::cos(angle) * static_cast<float>(g_run.def.radius), at[1],
-                               at[2] + std::sin(angle) * static_cast<float>(g_run.def.radius)};
-    if (const uintptr_t npc = world::Spawn(enemy, spot)) {
-      g_run.enemies.push_back(npc);
-      ++placed;
-    }
+    const world::Position spot{at[0] + std::cos(angle) * radius, at[1], at[2] + std::sin(angle) * radius};
+    g_run.jobs.push_back({index, enemy, captain ? free[static_cast<size_t>(i)] : 0, spot, 0, 0});
+    if (captain) g_run.captains.push_back(free[static_cast<size_t>(i)]);
+    ++queued;
   }
-  Log("wave %zu: %d of %d %s placed", index + 1, placed, wave.count, wave.enemy.c_str());
+  g_run.wanted[index] = queued;
+  if (queued < wave.count)
+    Log("wave %zu: %d of %d %s%s to call", index + 1, queued, wave.count, wave.ally ? "allied " : "",
+        captain ? "captains are free in this region" : wave.enemy.c_str());
+}
+
+// Places queued fighters, a few a pass. One whose looks are not loaded yet
+// waits; the others go ahead.
+void PlaceQueued(uint64_t now) {
+  int budget = kPlacedPerPass;
+  for (auto job = g_run.jobs.begin(); job != g_run.jobs.end() && budget > 0;) {
+    if (!job->since) job->since = now;
+    const bool waited = now - job->since >= kLoadWaitMs;
+    uintptr_t npc = 0;
+    bool done = true;
+    if (job->captain)
+      done = world::SpawnCaptain(job->captain, job->at, npc) >= 0 || waited;
+    else if (world::EnemyLoaded(job->enemy) || waited) {
+      npc = world::Spawn(job->enemy, job->at);
+      // The game turns a spot down that is inside a wall or over a drop:
+      // twice more, each time closer to the player.
+      world::Position player{};
+      if (!npc && job->tries < 2 && world::PlayerPosition(player)) {
+        ++job->tries;
+        job->at = {player[0] + (job->at[0] - player[0]) * 0.6f, player[1], player[2] + (job->at[2] - player[2]) * 0.6f};
+        done = false;
+      }
+    } else
+      done = false;
+    if (!done) {
+      ++job;
+      continue;
+    }
+    --budget;
+    const size_t wave = job->wave;
+    if (npc) {
+      g_run.fighters.push_back(npc);
+      ++g_run.placed[wave];
+    }
+    job = g_run.jobs.erase(job);
+    if (std::none_of(g_run.jobs.begin(), g_run.jobs.end(), [&](const Run::Job &other) { return other.wave == wave; }))
+      Log("wave %zu: %d of %d %s%s placed", wave + 1, g_run.placed[wave], g_run.wanted[wave],
+          g_run.def.waves[wave].ally ? "allied " : "", g_run.def.waves[wave].enemy.c_str());
+  }
 }
 
 void Finish(const char *why) {
@@ -207,15 +368,15 @@ void Finish(const char *why) {
   if (g_run.outcome == kCompleted && g_run.def.mirian > 0)
     Log("reward: %d Mirian %s", g_run.def.mirian, world::AddMirian(g_run.def.mirian) ? "paid" : "NOT paid");
   int sent = 0;
-  for (const uintptr_t npc : g_run.enemies)
+  for (const uintptr_t npc : g_run.fighters)
     if (world::Alive(npc)) sent += world::Despawn(npc);
-  if (sent) Log("%d enemies left standing leave once out of sight", sent);
+  if (sent) Log("%d fighters left standing leave once out of sight", sent);
   // The record's counters go back to what they were, so later saves hold no
   // trace of the mission.
   if (const uintptr_t entry = g_run.haveSaved ? EntryOf(g_run.donor) : 0) Write(entry + kEntrySavedOffset, g_run.saved);
   // A quest object left bound to an available record would be started again
   // by the game's own quest evaluation.
-  if (IsQuestObject(g_run.quest)) {
+  if (!g_run.hosted && IsQuestObject(g_run.quest)) {
     if (QuestState(g_run.quest) == kInactive)
       Log("quest object removed: %s", world::RemoveObject(g_run.quest) ? "done" : "FAULT");
     else
@@ -229,15 +390,88 @@ void Finish(const char *why) {
 
 void Validate(MissionDef &def) {
   for (const MissionWave &wave : def.waves)
-    if (!world::Enemy(wave.enemy.c_str())) def.errors.push_back("the game has no enemy called " + wave.enemy);
+    if (!IsCaptain(wave.enemy) && !world::Enemy(wave.enemy.c_str()))
+      def.errors.push_back("the game has no enemy called " + wave.enemy);
   if (!db::Record("Quest/AutoObjectives", def.rule.c_str())) def.errors.push_back("the game has no rule called " + def.rule);
   for (const std::string &item : def.rewardItems)
     if (!db::Record("Inventory/Items", item.c_str())) def.errors.push_back("the game has no item called " + item);
-  if (!def.region.empty() && !db::Record("Interface/NavMarkerTypes", def.icon.c_str()))
+  if (!(def.region.empty() && def.placeQuest.empty() && def.hostQuest.empty()) &&
+      !db::Record("Interface/NavMarkerTypes", def.icon.c_str()))
     def.errors.push_back("the game has no marker icon called " + def.icon);
+  for (const std::string *quest : {&def.placeQuest, &def.hostQuest})
+    if (!quest->empty() && !db::Record("Quest/Quests", quest->c_str()))
+      def.errors.push_back("the game has no quest called " + *quest);
 }
 
-std::string Start(const MissionDef &def) {
+namespace {
+// The mission's own spot in this region, when it has one.
+bool SpotOf(const MissionDef &def, world::Position &at) {
+  if (!def.hostQuest.empty()) return PlaceOf(QuestOf(HostRecord(def.hostQuest)), at);
+  if (!def.placeQuest.empty()) return Place(def.placeQuest, false, at);
+  at = def.place;
+  return !def.region.empty() && _stricmp(def.region.c_str(), world::Region().c_str()) == 0;
+}
+
+// Everything from the quest's records to its start, with the player in
+// place. Empty when the mission is under way, else why it is not.
+std::string Begin() {
+  const MissionDef &def = g_run.def;
+  g_run.donor = g_run.hosted ? HostRecord(def.hostQuest) : db::Record("Quest/Quests", kDonor);
+  if (!g_run.donor)
+    return g_run.hosted ? "this region has no mission like " + def.hostQuest + " to run on" : "the game's test quest record is missing";
+  if (g_run.hosted) {
+    g_run.quest = QuestOf(g_run.donor);
+    if (!IsQuestObject(g_run.quest)) return def.hostQuest + " has no place in this region";
+    if (QuestState(g_run.quest) > kPreActivate) return db::RecordName(g_run.donor) + " is running already";
+    // The quest's own captains (an outpost's chief): the region's strongest who are free.
+    const std::vector<uintptr_t> jobs = JobsOf(*reinterpret_cast<const Record *>(g_run.donor));
+    std::vector<uintptr_t> chiefs = world::Captains(false);
+    if (chiefs.size() > jobs.size()) chiefs.resize(jobs.size());
+    if (!jobs.empty()) {
+      const bool assigned = !chiefs.empty() && AssignJobs(g_run.quest, jobs.data(), chiefs.data(), chiefs.size());
+      Log("%s has %zu place(s) for captains: %zu of the region's given to it%s", db::RecordName(g_run.donor).c_str(),
+          jobs.size(), assigned ? chiefs.size() : size_t{0}, assigned ? "" : " (it may not be possible to finish)");
+      if (assigned) g_run.captains = chiefs;
+    }
+  } else if (QuestOf(g_run.donor)) {
+    return "the game's test quest is in use";
+  }
+  g_run.objective =
+      static_cast<uintptr_t>(Get(*reinterpret_cast<const Record *>(g_run.donor), NameHash("Objectives")).First());
+  if (!g_run.objective || !strings::EnsureHook()) return "the quest has no objective, or the string table was not found";
+  // A hosted mission without a count keeps the game's own.
+  const uint64_t stock = Get(*reinterpret_cast<const Record *>(g_run.objective), NameHash("CompleteProgress")).First();
+  g_run.target = g_run.hosted && def.count == 0 ? static_cast<int>(stock) : def.Target();
+  if (g_run.target < 1) g_run.target = 1;
+  if (std::string wrong = Rewrite(); !wrong.empty()) return wrong;
+  if (const uintptr_t entry = EntryOf(g_run.donor)) g_run.haveSaved = Read(entry + kEntrySavedOffset, g_run.saved);
+  world::Position at{};
+  world::PlayerPosition(at);
+  g_run.origin = at;
+  if (!g_run.hosted) {
+    const std::string objectName = "CMF_Quest_" + std::to_string(++g_made);
+    // The object reads its QuestRecord property and binds itself to that record.
+    g_run.quest = world::CreateObject("Quest", "QuestRecord", kDonor, at, objectName.c_str());
+    if (!IsQuestObject(g_run.quest)) return "the engine did not create the quest object";
+  }
+  Log("mission %s: quest object %p%s%s, count %d, rule %s", def.file.c_str(), reinterpret_cast<void *>(g_run.quest),
+      g_run.hosted ? " of the game's " : "", g_run.hosted ? db::RecordName(g_run.donor).c_str() : "", g_run.target,
+      g_run.hosted && !def.ownRule ? "the quest's own" : def.rule.c_str());
+  g_run.phase = Run::Phase::Settle;
+  g_run.since = GetTickCount64();
+  return {};
+}
+
+// A start that did not get as far as a running quest.
+void Abort(const std::string &why) {
+  Log("mission %s did not start: %s", g_run.def.file.c_str(), why.c_str());
+  RestoreEdits();
+  g_last = "The mission did not start: " + why + ".";
+  g_run = {};
+}
+} // namespace
+
+std::string Start(const MissionDef &def, bool travel) {
   if (g_run.phase != Run::Phase::Idle) return "a mission is already running";
   if (!Supported()) return "this build of the game is not supported (an address was not found)";
   if (!def.errors.empty()) return def.errors.front();
@@ -245,50 +479,39 @@ std::string Start(const MissionDef &def) {
   if (ActiveQuest()) return "another quest is active";
   g_run = {};
   g_run.def = def;
-  g_run.target = def.Target() > 0 ? def.Target() : 1;
-  g_run.donor = db::Record("Quest/Quests", kDonor);
-  if (!g_run.donor) {
-    g_run = {};
-    return "the game's test quest record is missing";
+  g_run.hosted = !def.hostQuest.empty();
+  g_run.waveDone.assign(def.waves.size(), false);
+  g_run.wanted.assign(def.waves.size(), 0);
+  g_run.placed.assign(def.waves.size(), 0);
+  // A mission with a spot happens there: the player is taken to it first.
+  world::Position spot{}, at{};
+  if ((travel || g_run.hosted) && SpotOf(def, spot) && world::PlayerPosition(at)) {
+    const float dx = at[0] - spot[0], dz = at[2] - spot[2];
+    if (dx * dx + dz * dz > kTravelFrom * kTravelFrom) {
+      Log("mission %s: taking the player to %.0f %.0f %.0f: %s", def.file.c_str(), spot[0], spot[1], spot[2],
+          world::Teleport(spot) ? "done" : "the teleport failed");
+      g_run.phase = Run::Phase::Travel;
+      g_run.since = GetTickCount64();
+      return {};
+    }
   }
-  if (QuestOf(g_run.donor)) {
-    g_run = {};
-    return "the game's test quest is in use";
-  }
-  g_run.objective =
-      static_cast<uintptr_t>(Get(*reinterpret_cast<const Record *>(g_run.donor), NameHash("Objectives")).First());
-  if (!g_run.objective || !strings::EnsureHook()) {
-    g_run = {};
-    return "the game's test quest has no objective, or its string table was not found";
-  }
-  if (std::string wrong = Rewrite(); !wrong.empty()) {
+  if (std::string wrong = Begin(); !wrong.empty()) {
     RestoreEdits();
     g_run = {};
     return wrong;
   }
-  if (const uintptr_t entry = EntryOf(g_run.donor)) g_run.haveSaved = Read(entry + kEntrySavedOffset, g_run.saved);
-  world::Position at{};
-  world::PlayerPosition(at);
-  g_run.origin = at;
-  const std::string objectName = "CMF_Quest_" + std::to_string(++g_made);
-  // The object reads its QuestRecord property and binds itself to that record.
-  g_run.quest = world::CreateObject("Quest", "QuestRecord", kDonor, at, objectName.c_str());
-  if (!IsQuestObject(g_run.quest)) {
-    RestoreEdits();
-    g_run = {};
-    return "the engine did not create the quest object";
-  }
-  Log("mission %s: quest object %p, count %d, rule %s", def.file.c_str(), reinterpret_cast<void *>(g_run.quest),
-      g_run.target, def.rule.c_str());
-  g_run.waveDone.assign(def.waves.size(), false);
-  g_run.phase = Run::Phase::Settle;
-  g_run.since = GetTickCount64();
   return {};
 }
 
 void Tick() {
   if (g_run.phase == Run::Phase::Idle) return;
   const uint64_t now = GetTickCount64();
+  if (g_run.phase == Run::Phase::Travel) {
+    // The ground under the player has to be there before anything starts.
+    if (now - g_run.since < kTravelMs) return;
+    if (std::string wrong = Begin(); !wrong.empty()) Abort(wrong);
+    return;
+  }
   if (!IsQuestObject(g_run.quest)) {
     Finish("the quest object is gone");
     return;
@@ -302,7 +525,7 @@ void Tick() {
       Finish("the quest object was not bound to its record");
       return;
     }
-    if (state == kInactive && !QuestCall(kStartQuestRva, g_run.quest)) {
+    if (state <= kPreActivate && !QuestCall(kStartQuestRva, g_run.quest)) {
       Finish("the start call failed");
       return;
     }
@@ -319,7 +542,8 @@ void Tick() {
     if (state == kActive && !g_run.active) {
       g_run.active = true;
       g_run.activeSince = now;
-      Log("objective shown: %s", ShowObjective(g_run.quest, g_run.objective) ? "done" : "FAULT");
+      // The game's own quest shows its objectives from its script.
+      if (!g_run.hosted) Log("objective shown: %s", ShowObjective(g_run.quest, g_run.objective) ? "done" : "FAULT");
     }
     if (state == kInactive && g_run.started) {
       Finish("the quest ran and is inactive again");
@@ -332,7 +556,7 @@ void Tick() {
   }
   if (state != kActive) {
     // A state that waits for something we did not give it.
-    if (g_run.started && state != kInactive && now - g_run.stateSince > kStuckMs && !g_run.cancelAsked) {
+    if (!g_run.hosted && g_run.started && state != kInactive && now - g_run.stateSince > kStuckMs && !g_run.cancelAsked) {
       g_run.cancelAsked = true;
       Log("state %d has not moved for %llu s: cancelling: %s", state, kStuckMs / 1000,
           QuestCall(kCancelQuestRva, g_run.quest) ? "asked" : "FAULT");
@@ -343,8 +567,9 @@ void Tick() {
   for (size_t i = 0; i < g_run.def.waves.size(); ++i)
     if (!g_run.waveDone[i] && progress >= g_run.def.waves[i].after) {
       g_run.waveDone[i] = true;
-      SpawnWave(i);
+      QueueWave(i);
     }
+  PlaceQueued(now);
   const MissionDef &def = g_run.def;
   world::Position at{};
   const bool timeUp = def.timeLimit > 0 && now - g_run.activeSince > static_cast<uint64_t>(def.timeLimit) * 1000;
@@ -376,6 +601,30 @@ Status Current() {
   status.name = g_run.def.file;
   status.last = g_last;
   return status;
+}
+
+bool Place(const std::string &quest, bool host, world::Position &at) {
+  if (!Rva(kQuestOfRecordRva) || !Rva(kQuestVtableRva)) return false;
+  const uintptr_t record = host ? HostRecord(quest) : db::Record("Quest/Quests", quest.c_str());
+  return record && PlaceOf(QuestOf(record), at);
+}
+
+std::vector<std::pair<std::string, world::Position>> Places() {
+  std::vector<std::pair<std::string, world::Position>> places;
+  const uintptr_t manager = db::QuestManager();
+  uintptr_t entries = 0;
+  uint32_t count = 0;
+  if (!manager || !Rva(kQuestVtableRva) || !Read(manager + kTableOffset, entries) || !Read(manager + kTableOffset + 8, count) ||
+      count > 100000)
+    return places;
+  for (uint32_t i = 0; i < count; ++i) {
+    uintptr_t record = 0, quest = 0;
+    world::Position at{};
+    if (Read(entries + kEntrySize * i, record) && Read(entries + kEntrySize * i + kEntryQuestOffset, quest) && quest &&
+        PlaceOf(quest, at))
+      places.emplace_back(db::RecordName(record), at);
+  }
+  return places;
 }
 
 } // namespace cmf::mission

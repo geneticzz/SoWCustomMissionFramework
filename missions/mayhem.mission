@@ -1,0 +1,28 @@
+# Mayhem: a mission on one of the game's own outpost missions.
+# The game takes you to the outpost, shows its intro, brings the garrison
+# and, once enough of them are dead, the outpost's chief. This file changes
+# the texts, the count and the reward, and adds fighters of its own.
+
+name       Mayhem at the Outpost
+desc       Storm the northern outpost with your own war band. Break the garrison and its chief has to face you.
+objective  Break the garrison
+
+host       DE_SC_OP1_KillSpearmen   # the desert's northern outpost; `places` lists the others
+rule       Kill_AnyEnemy            # every enemy that falls counts, also to your allies
+count      30                       # then the chief comes
+
+# Your side. Allies stand close to you and are not counted.
+ally       captain x3               # your own captains of this region
+ally       Gondorian_Soldier x4
+ally       Warg_Tamed x2 after=8    # two caragors
+ally       Troll_Tame after=20      # a graug
+
+# On top of the garrison the game brings by itself.
+wave       captain x2 after=10      # captains of the region's army
+wave       Warg_Brown x4 after=12   # caragors
+wave       OlogHai_Infantry x3 after=16
+wave       Goblin x8 after=20       # ghuls
+wave       Troll_Cave after=24      # a graug
+wave       captain x2 after=26
+
+reward     mirian 5000

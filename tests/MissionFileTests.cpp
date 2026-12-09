@@ -156,7 +156,7 @@ void TestKeyMistakes() {
   assert(OneError("nmae Typo", "unknown key 'nmae'"));
   assert(OneError("name: A", "unknown key 'name:'"));
   assert(OneError("bogus", "unknown key 'bogus'"));
-  assert(OneError("bogus", "radius, reward, marker, icon"));
+  assert(OneError("bogus", "radius, reward, marker, place, icon, host"));
   // Missing values.
   assert(OneError("desc", "'desc'"));
   assert(OneError("rule", "'rule'"));
@@ -255,11 +255,37 @@ void TestWaveMistakes() {
   // A wave with a mistake is not half kept.
   assert(WithLine("wave Orc_Archer x0").waves.size() == 1);
 
-  // Twenty waves at most: every line past that is reported.
-  assert(Parse(Waves(20, "wave Orc_Infantry")).errors.empty());
-  const MissionDef many = Parse(Waves(22, "wave Orc_Infantry"));
-  assert(many.errors.size() == 2 && many.waves.size() == 20);
-  assert(Has(many, "line 23:", "at most 20 waves") && Has(many, "line 24:", "at most 20 waves"));
+  // Forty wave and ally lines at most: every line past that is reported.
+  assert(Parse(Waves(40, "wave Orc_Infantry")).errors.empty());
+  const MissionDef many = Parse(Waves(39, "wave Orc_Infantry") + "ally Gondorian_Soldier\nwave Orc_Archer\nally Warg_Tamed\n");
+  assert(many.errors.size() == 2 && many.waves.size() == 40);
+  assert(Has(many, "line 43:", "at most 40") && Has(many, "line 44:", "at most 40"));
+}
+
+void TestAllies() {
+  // An ally line reads like a wave, stands for fighters on the player's side and is not counted.
+  const MissionDef def = Parse("name A\nobjective B\nwave Orc_Infantry x6\nALLY Gondorian_Soldier x4\n"
+                               "ally Warg_Tamed after=3\nwave captain x2 after=6\nally captain\n");
+  assert(def.errors.empty() && def.waves.size() == 5 && def.Target() == 8);
+  assert(!def.waves[0].ally && def.waves[1].ally && def.waves[1].enemy == "Gondorian_Soldier" && def.waves[1].count == 4);
+  assert(def.waves[2].ally && def.waves[2].count == 1 && def.waves[2].after == 3);
+  // `captain` is a name like any other here: the game decides who that is.
+  assert(!def.waves[3].ally && def.waves[3].enemy == "captain" && def.waves[4].ally && def.waves[4].enemy == "captain");
+  // Allies wait for kills like waves do, but bring none themselves.
+  const MissionDef early = Parse("name A\nobjective B\nally Gondorian_Soldier x9\nwave Orc_Infantry x3 after=1\n");
+  assert(early.errors.size() == 1 && Has(early, "line 4:", "only add up to 0"));
+  const MissionDef late = Parse("name A\nobjective B\nwave Orc_Infantry x3\nally Gondorian_Soldier after=4\n");
+  assert(late.errors.size() == 1 && Has(late, "line 4:", "only add up to 3"));
+  // Fifty allies do not push the count past its limit.
+  assert(Parse(Waves(5, "wave Orc_Infantry x50") + "ally Gondorian_Soldier x50\nwave Orc_Archer x5\n").errors.empty());
+  // A mission of allies only has nothing to count.
+  const MissionDef friends = Parse("name A\nobjective B\nally Gondorian_Soldier x3\n");
+  assert(friends.errors.size() == 1 && Has(friends, "nothing to count", "wave"));
+  assert(Parse("name A\nobjective B\ncount 5\nally Gondorian_Soldier x3\n").errors.empty());
+  // The same mistakes as in a wave, named as an ally line.
+  assert(OneError("ally", "'ally' has nothing after it"));
+  assert(OneError("ally x3", "no name"));
+  assert(OneError("ally Gondorian_Soldier x51", "from 1 to 50"));
 }
 
 void TestAfterMistakes() {
@@ -327,6 +353,31 @@ void TestMarker() {
   assert(lone.errors.empty() && lone.icon == "QuestConquest" && lone.region.empty());
   assert(OneError("icon", "'icon' has nothing after it"));
   assert(WithLine("icon").icon == "QuestSide_Blade");
+}
+
+void TestPlaceAndHost() {
+  // A place is one of the game's own quests by name: the mission starts where that one does.
+  const MissionDef def = WithLine("PLACE  DE_Execution_00   # the pit by the gate");
+  assert(def.errors.empty() && def.placeQuest == "DE_Execution_00" && def.region.empty() && def.hostQuest.empty());
+  assert(Parse("name A\nobjective B\nwave Orc_Infantry\n").placeQuest.empty());
+  assert(OneError("place", "'place' has nothing after it"));
+  assert(OneError("place DE Execution", "one word"));
+  // A host is a quest of the game the mission runs on: its place, its intro, its own enemies.
+  const MissionDef hosted = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\n");
+  assert(hosted.errors.empty() && hosted.hostQuest == "DE_SC_OP1_KillSpearmen" && hosted.Target() == 0 && !hosted.ownRule);
+  assert(Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\nrule Kill_AnyEnemy\ncount 12\n").ownRule);
+  assert(OneError("host", "'host' has nothing after it"));
+  // The host brings enemies of its own, so a wave may wait for more kills than the file's waves add up to.
+  assert(Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\ncount 30\nwave Warg_Brown x2 after=12\nally Troll_Tame after=20\n").errors.empty());
+  const MissionDef past = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\ncount 30\nwave Warg_Brown x2 after=30\n");
+  assert(past.errors.size() == 1 && Has(past, "line 5:", "'count' ends the mission at 30"));
+  // One spot a mission: a marker, a place or a host.
+  const MissionDef both = Parse("name A\nobjective B\nwave Orc_Infantry\nmarker desert 1 2 3\nplace DE_Execution_00\n");
+  assert(both.errors.size() == 1 && Has(both, "line 5:", "'marker' on line 4"));
+  const MissionDef three = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\nplace DE_Execution_00\nmarker desert 1 2 3\n");
+  assert(three.errors.size() == 2 && Has(three, "line 4:", "'host' on line 3") && Has(three, "line 5:", "'host' on line 3"));
+  const MissionDef twice = Parse("name A\nobjective B\nwave Orc_Infantry\nplace DE_Execution_00\nplace DE_Execution_01\n");
+  assert(twice.errors.size() == 1 && Has(twice, "line 5:", "already set"));
 }
 
 void TestRewardMistakes() {
@@ -399,8 +450,10 @@ int main() {
   TestKeyMistakes();
   TestNumberMistakes();
   TestWaveMistakes();
+  TestAllies();
   TestAfterMistakes();
   TestMarker();
+  TestPlaceAndHost();
   TestRewardMistakes();
   TestSeveralMistakes();
   TestEmptyFile();

@@ -8,7 +8,10 @@ Notepad and send it to a friend.
 The framework is the part everybody needs: one DLL that reads the mission
 files and runs them through the game's own quest system.
 
-Version 0.1-Alpha.
+Version 0.1-Alpha is the release. The files here are ahead of it: allies,
+real captains, beasts, and missions that run on the game's own outpost
+missions (`ally`, `captain`, `place`, `host`) need a build from these sources
+until the next release, and are still being tested.
 
 ## What you need
 
@@ -60,6 +63,8 @@ counts as a kill, and a marker in the world.
 - [docs/enemies.md](docs/enemies.md): the names of the enemies.
 - [docs/rules.md](docs/rules.md): the counting rules.
 - [docs/icons.md](docs/icons.md): the looks a marker can have.
+- [docs/hosts.md](docs/hosts.md): the game's own missions by region, to run a
+  mission on (`host`) or to start it at (`place`).
 
 ## Share a mission
 
@@ -78,7 +83,17 @@ Seen working in the game:
 - Changing a mission file while the game runs.
 - Running next to another mod that adds its own pause menu entries.
 
+In the sources, after 0.1-Alpha, and seen in the game once:
+
+- Allies at your side, tamed beasts, Ologs, caragors, ghuls and graugs as
+  enemies, real captains of the region on both sides.
+- A mission hosted on an outpost mission: you are taken there and the game's
+  own mission starts and brings its garrison.
+
 Not there yet, or not tried:
+
+- A hosted mission's chief. He did not come in the first try; the fix is in
+  the sources and not tried yet. The same goes for the ending screen.
 
 - The region map does not show the markers. You find them by the beam.
 - Missions are "defeat this many enemies", with waves, limits and rewards.

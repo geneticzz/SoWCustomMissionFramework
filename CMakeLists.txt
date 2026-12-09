@@ -23,7 +23,7 @@ add_library(SoWCustomMissionFramework SHARED
   src/Strings.cpp
   src/World.cpp)
 # The name the DLL gives itself in its log (the release it belongs to).
-target_compile_definitions(SoWCustomMissionFramework PRIVATE CMF_VERSION="0.1-Alpha")
+target_compile_definitions(SoWCustomMissionFramework PRIVATE CMF_VERSION="0.2-dev")
 
 enable_testing()
 add_executable(MissionFileTests tests/MissionFileTests.cpp)
