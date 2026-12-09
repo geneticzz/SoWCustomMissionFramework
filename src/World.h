@@ -38,6 +38,12 @@ bool Despawn(uintptr_t npc);
 // Pays the player; false when the player's purse cannot be reached.
 bool AddMirian(uint32_t amount);
 
+// The game lets 24 characters be in the world at a time by default and has
+// room for 200. Sets that limit to 200 when it is lower (the game puts its
+// own value back with every region). Returns the limit it found when it
+// changed it, else 0.
+int RaiseAiLimit();
+
 // The region the player is in: its record (0 while none is loaded) and that
 // record's name.
 uintptr_t RegionRecord();

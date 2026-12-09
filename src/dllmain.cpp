@@ -208,6 +208,7 @@ void OnGameThread() {
   }
   if (now >= g_nextScan) {
     g_nextScan = now + kScanMs;
+    if (const int was = world::RaiseAiLimit()) Log("the game's limit of %d characters in the world is now 200", was);
     if (!mission::Running()) Scan();
     if (inWorld && g_menuStale && menu::Depth() == 0) PublishMenu();
   }

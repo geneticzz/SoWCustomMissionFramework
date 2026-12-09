@@ -208,6 +208,19 @@ follower, 28 spy, 29 bodyguard), `+0x4B8` level, `+72` his body in the world,
 tag `SummonReqFM` at `+92`) once the bundles of his template (`0x115F788`)
 and of his own model are loaded.
 
+## How many characters may live
+
+The AI spawn manager (`*(base + 0x26FFBE8)`) allows an ambient spawn only
+while `+0x180` (the limit) is at least the request plus `+0x190` (who lives
+now): `0x1A92F18`. The game's setter (`0x5C133C`) writes the limit from its
+configuration (24 by default) and then walks a fixed pool, `*(manager +
+0x1D0)`, 200 slots from `+0x98`, 0x148 bytes each, and switches on as many
+as the limit says (byte `+0xE8` of a slot is "off"). 200 slots is all there
+is, so 200 is the most. The framework writes 200 and switches every slot on,
+and does so again whenever it finds a lower value: the game puts its own
+back with every region. Limits that sit in the spawners' own data (per
+scenario, per group) are not touched.
+
 ## Hosted missions
 
 With a `host` line the mission runs on one of the game's own quests instead

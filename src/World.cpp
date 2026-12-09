@@ -46,6 +46,14 @@ constexpr uint64_t kMemberDead = 1ull << 2, kMemberFollower = 1ull << 27, kMembe
                    kMemberBodyguard = 1ull << 29;
 constexpr uint32_t kMemberTemplateRva = 0x115F788;   // (member) -> his spawn template
 constexpr uint32_t kSpawnMemberRva = 0x1A927F8;      // (request) -> NPC; binds name, looks and level itself
+// The AI spawn manager: +0x180 how many ambient characters may live, +0x190
+// how many do. +0x1D0 a pool of 200 slots (first at +0x98, 0x148 bytes each)
+// whose byte +0xE8 switches a slot off. The game's own setter (0x5C133C)
+// writes the limit and switches on that many slots.
+constexpr uint32_t kSpawnManagerRva = 0x26FFBE8;
+constexpr uintptr_t kAiLimitOffset = 0x180, kAiSlotPoolOffset = 0x1D0, kAiSlotFirstOffset = 0x98,
+                    kAiSlotStride = 0x148, kAiSlotOffOffset = 0xE8;
+constexpr int32_t kAiSlots = 200;
 constexpr uintptr_t kEconomyOffset = 9032;            // player -> economy
 constexpr uint32_t kCurrencyStatRva = 0x1BCAF30;      // (economy) -> the Mirian stat
 constexpr uint32_t kStatRecordRva = 0x36A17C;         // (economy, stat) -> record; +32 the count
@@ -333,6 +341,23 @@ int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc) {
   std::memcpy(request.tag, "SummonReqFM", sizeof("SummonReqFM"));
   npc = SpawnMemberGuarded(&request);
   return npc && Read(captain + kMemberNpcOffset, live) && live == npc ? 1 : 0;
+}
+
+int RaiseAiLimit() {
+  uintptr_t manager = 0, pool = 0;
+  int32_t limit = 0;
+  uint8_t off = 0;
+  const uintptr_t global = At(kSpawnManagerRva);
+  if (!global || !Read(global, manager) || !manager || !Read(manager + kAiLimitOffset, limit) || limit <= 0 ||
+      limit >= kAiSlots || !Read(manager + kAiSlotPoolOffset, pool) || !pool)
+    return 0;
+  // Every slot must be readable before anything is changed.
+  for (int32_t i = 0; i < kAiSlots; ++i)
+    if (!Read(pool + kAiSlotFirstOffset + kAiSlotStride * static_cast<uintptr_t>(i) + kAiSlotOffOffset, off)) return 0;
+  if (!Write(manager + kAiLimitOffset, kAiSlots)) return 0;
+  for (int32_t i = 0; i < kAiSlots; ++i)
+    Write(pool + kAiSlotFirstOffset + kAiSlotStride * static_cast<uintptr_t>(i) + kAiSlotOffOffset, uint8_t{0});
+  return limit;
 }
 
 } // namespace cmf::world

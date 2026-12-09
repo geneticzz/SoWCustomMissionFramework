@@ -89,6 +89,9 @@ In the sources, after 0.1-Alpha, and seen in the game once:
   enemies, real captains of the region on both sides.
 - A mission hosted on an outpost mission: you are taken there and the game's
   own mission starts and brings its garrison.
+- More characters at once. The game lets 24 of its ambient characters live
+  at a time and has room for 200. With the framework installed that limit is
+  200, all the time, so big missions get their fighters.
 
 Not there yet, or not tried:
 
