@@ -8,10 +8,7 @@ Notepad and send it to a friend.
 The framework is the part everybody needs: one DLL that reads the mission
 files and runs them through the game's own quest system.
 
-Version 0.1-Alpha is the release. The files here are ahead of it: allies,
-real captains, beasts, and missions that run on the game's own outpost
-missions (`ally`, `captain`, `place`, `host`) need a build from these sources
-until the next release, and are still being tested.
+Version 0.2-Alpha. What changed is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What you need
 
@@ -83,12 +80,13 @@ Seen working in the game:
 - Changing a mission file while the game runs.
 - Running next to another mod that adds its own pause menu entries.
 
-In the sources, after 0.1-Alpha, and seen in the game once:
+New in 0.2-Alpha, and seen in the game:
 
 - Allies at your side, tamed beasts, Ologs, caragors, ghuls and graugs as
   enemies, real captains of the region on both sides.
-- A mission hosted on an outpost mission: you are taken there and the game's
-  own mission starts and brings its garrison.
+- A mission hosted on an outpost mission: you are taken there, the game's
+  own mission starts and brings its garrison, and a captain of the region
+  comes out as its chief.
 - More characters at once. The game lets 24 of its ambient characters live
   at a time. With the framework installed that limit is 255, the most the
   game's own settings take, all the time. The game has 200 slots for them;
@@ -97,9 +95,11 @@ In the sources, after 0.1-Alpha, and seen in the game once:
 
 Not there yet, or not tried:
 
-- A hosted mission's chief comes out now, but the game left his name out of
-  the goal on screen. The fix for the name is in the sources and not tried
-  yet. The ending screen is not confirmed either.
+- In a hosted mission: your own goal text on the first goal, the chief's
+  name in the goal that tells you to defeat him, and the ending screen.
+  All three are built and not tried yet.
+- The limit of 255 characters is not tried without another mod that
+  already raises it.
 
 - The region map does not show the markers. You find them by the beam.
 - Missions are "defeat this many enemies", with waves, limits and rewards.
