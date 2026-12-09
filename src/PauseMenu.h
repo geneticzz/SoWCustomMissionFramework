@@ -1,7 +1,7 @@
 #pragma once
-// An entry of our own in the game's pause menu that opens a screen with one
-// button per item, built from copies of the game's own menu records (the way
-// the Options screen is built). Game thread only.
+// An entry of our own in the game's pause menu that opens a screen of tabs
+// with one button per item, built from copies of the game's own menu records
+// (the way the Options screen is built). Game thread only.
 #include <string>
 #include <vector>
 
@@ -12,11 +12,20 @@ struct Item {
   std::wstring help;  // the text of the help pane while the button is highlighted
 };
 
+struct Tab {
+  std::wstring title;
+  std::vector<Item> items; // a tab without items is left out
+};
+
 // Builds (or rebuilds) the screen and makes sure the pause menu has the
-// entry. Call only while no menu is up (Depth() == 0). False when a game
-// record the screen is copied from is missing; the log says which.
-bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, const std::vector<Item> &items);
-// The index of the item whose button was pressed since the last call, or -1.
+// entry. False when a game record the screen is copied from is missing; the
+// log says which. While a menu is up (Depth() > 0) pass `textsOnly`: the
+// screen is then only given new texts, and nothing happens (false) when the
+// tabs or their numbers of items are not the ones it was built with.
+bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, const std::vector<Tab> &tabs,
+             bool textsOnly = false);
+// The item whose button was pressed since the last call, counted through
+// all tabs in order, or -1.
 int ConsumeClicked();
 // How many menu layers are up (0: the player is in the world).
 int Depth();

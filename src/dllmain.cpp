@@ -38,6 +38,12 @@ int g_picked = -1;      // the menu item to act on once the menus are closed
 bool g_pickedFromMenu = false;
 bool g_wasRunning = false, g_keyHeld = false;
 std::string g_notice;   // why the last pick did not start
+// The Hosts tab: the game's missions of this region a mission can run on, and
+// the one the player picked for every mission started from now on.
+std::vector<std::string> g_hosts;
+std::string g_host;
+uintptr_t g_hostRegion = 0;
+size_t g_hostBase = 0; // the first item of the Hosts tab, counted through all tabs
 uintptr_t g_player = 0;
 uint64_t g_playerSince = 0, g_nextScan = 0, g_nextCommand = 0, g_nextMenuStep = 0;
 
@@ -72,15 +78,68 @@ void Scan() {
   g_menuStale = true;
 }
 
-void PublishMenu() {
-  std::vector<menu::Item> items;
+// DE_SC_OP1_KillSpearmen reads "Outpost 1: Kill Spearmen".
+std::wstring HostLabel(const std::string &name) {
+  std::string rest = name, place;
+  if (const size_t cut = rest.find("_SC_"); cut != std::string::npos) rest = rest.substr(cut + 4);
+  if (rest.size() > 3 && rest.starts_with("OP") && rest[2] >= '0' && rest[2] <= '9' && rest.find('_') != std::string::npos) {
+    place = "Outpost " + rest.substr(2, rest.find('_') - 2) + ": ";
+    rest = rest.substr(rest.find('_') + 1);
+  } else if (rest.starts_with("F_")) {
+    place = "Fort: ";
+    rest = rest.substr(2);
+  }
+  std::string words;
+  for (size_t i = 0; i < rest.size(); ++i) {
+    const char c = rest[i];
+    const bool upper = c >= 'A' && c <= 'Z', lowerBefore = i > 0 && rest[i - 1] >= 'a' && rest[i - 1] <= 'z';
+    if (c == '_' || (upper && lowerBefore)) words += ' ';
+    if (c != '_') words += c;
+  }
+  return Widen(place + words);
+}
+
+// The mission as it is started: with the host picked in the menu, when one is.
+MissionDef WithHost(const MissionDef &def) {
+  MissionDef out = def;
+  if (g_host.empty()) return out;
+  if (def.hostQuest.empty()) {
+    // Written to stand alone: it keeps its own rule and count on the host.
+    out.ownRule = true;
+    out.count = def.Target();
+    out.region.clear();
+    out.placeQuest.clear();
+  }
+  out.hostQuest = g_host;
+  return out;
+}
+
+// With `textsOnly` (a menu is up) the screen keeps its buttons and only gets
+// new texts.
+void PublishMenu(bool textsOnly) {
+  if (!textsOnly) {
+    g_hostRegion = world::RegionRecord();
+    g_hosts = mission::Hosts(false);
+    if (std::find(g_hosts.begin(), g_hosts.end(), g_host) == g_hosts.end()) g_host.clear();
+  }
+  std::vector<menu::Item> items, hosts;
+  hosts.push_back({g_host.empty() ? L"> As the mission file says" : L"As the mission file says",
+                   L"Every mission runs where its file puts it. Pick one of the game's missions below to run your "
+                   L"missions there instead: you are taken to it, it brings its own enemies and its chief."});
+  for (const std::string &host : g_hosts)
+    hosts.push_back({(host == g_host ? L"> " : L"") + HostLabel(host),
+                     Widen("Missions you start from now on run on the game's " + host +
+                           ". It stays picked until you leave the region or pick another.")});
   for (const MissionDef &def : g_missions) {
     std::string help = def.errors.empty() ? (def.desc.empty() ? def.objective : def.desc)
                                           : "This mission cannot start: " + def.errors.front();
     if (def.errors.empty() && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian.";
     if (def.errors.empty() && !def.region.empty()) help += " Its marker is in " + def.region + ".";
     if (def.errors.empty() && !def.placeQuest.empty()) help += " It starts where the game's " + def.placeQuest + " does.";
-    if (def.errors.empty() && !def.hostQuest.empty()) help += " It runs on the game's " + def.hostQuest + ".";
+    if (def.errors.empty() && !g_host.empty())
+      help += " It runs on the game's " + g_host + ", picked in the Hosts tab.";
+    else if (def.errors.empty() && !def.hostQuest.empty())
+      help += " It runs on the game's " + def.hostQuest + ".";
     items.push_back({Widen(def.name.empty() ? def.file : def.name), Widen(help)});
   }
   items.push_back({L"Call reinforcements",
@@ -89,14 +148,23 @@ void PublishMenu() {
   items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
   items.push_back({L"Log my position", L"For mission authors: writes the line that puts a mission's marker where you stand into "
                                        L"SoWCustomMissionFramework.log."});
+  g_hostBase = items.size();
   // A publish that failed has logged why; it is not tried again until the
-  // mission list or the last result changes.
-  menu::Publish(kMenuEntry, kMenuTitle, items);
-  g_menuStale = false;
+  // mission list or the last result changes. One that only waits for the menu
+  // to close is.
+  const bool done = menu::Publish(kMenuEntry, kMenuTitle, {{L"Missions", items}, {L"Hosts", hosts}}, textsOnly);
+  g_menuStale = textsOnly && !done;
+}
+
+// A pick in the Hosts tab: the menu stays up.
+void PickHost(size_t item) {
+  g_host = item == 0 || item > g_hosts.size() ? std::string() : g_hosts[item - 1];
+  Log("host for the missions started from now on: %s", g_host.empty() ? "as the mission file says" : g_host.c_str());
+  PublishMenu(true);
 }
 
 void StartMission(const MissionDef &def, bool travel) {
-  const std::string wrong = mission::Start(def, travel);
+  const std::string wrong = mission::Start(WithHost(def), travel);
   g_notice = wrong.empty() ? std::string() : def.file + " did not start: " + wrong + ".";
   Log("start %s: %s", def.file.c_str(), wrong.empty() ? "started" : wrong.c_str());
   g_menuStale = true;
@@ -201,8 +269,12 @@ void OnGameThread() {
   g_keyHeld = key;
 
   if (const int clicked = menu::ConsumeClicked(); clicked >= 0) {
-    g_picked = clicked;
-    g_pickedFromMenu = true;
+    if (static_cast<size_t>(clicked) >= g_hostBase) {
+      PickHost(static_cast<size_t>(clicked) - g_hostBase);
+    } else {
+      g_picked = clicked;
+      g_pickedFromMenu = true;
+    }
   }
   const int reached = markers::Tick(g_missions, player && !running);
   if (reached >= 0 && g_picked < 0 && inWorld && menu::Depth() == 0) {
@@ -227,7 +299,8 @@ void OnGameThread() {
     g_nextScan = now + kScanMs;
     if (const int was = world::RaiseAiLimit()) Log("the game's limit of %d characters in the world is now 255", was);
     if (!mission::Running()) Scan();
-    if (inWorld && g_menuStale && menu::Depth() == 0) PublishMenu();
+    if (world::RegionRecord() != g_hostRegion) g_menuStale = true; // another region has other hosts
+    if (inWorld && g_menuStale) PublishMenu(menu::Depth() > 0);
   }
 }
 

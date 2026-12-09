@@ -200,13 +200,14 @@ int main() {
 
   // Nothing is touched when a source record is missing, or without items.
   g_hidden = "Interface/Menu/MenuLayer/Options:OptionsLayer";
-  CHECK(!Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"First", L"help 1"}}));
+  CHECK(!Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {{L"First", L"help 1"}}}}));
   g_hidden.clear();
   CHECK(!Publish(L"CUSTOM MISSIONS", L"Custom Missions", {}));
+  CHECK(!Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {}}}));
   CHECK(tree->values == treeValues && g_vtable[10] == stock);
 
   // The entry sits in front of the last one and leads to layer, tab, buttons.
-  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"First", L"help 1"}, {L"Second", L"help 2"}}));
+  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {{L"First", L"help 1"}, {L"Second", L"help 2"}}}}));
   Values nodes = Get(*tree, kBaseNodes);
   CHECK(nodes.count == 4 && nodes[0] == 31 && nodes[1] == 32 && nodes[3] == 33);
   const Record *entry = reinterpret_cast<const Record *>(nodes[2]);
@@ -217,7 +218,7 @@ int main() {
   const Record *overview = Ref(layer, kOverviewTree);
   CHECK(Get(*overview, kBaseNodes).count == 1);
   const Record *tab = Ref(overview, kBaseNodes);
-  CHECK(Text(tab, kName) == "CMF_MENU_TITLE");
+  CHECK(Text(tab, kName) == "CMF_TAB_0" && g_texts["CMF_TAB_0"] == L"Missions");
   const Values buttons = Get(*Ref(tab, kDetailTree), kBaseNodes);
   CHECK(buttons.count == 2);
   const Record *second = reinterpret_cast<const Record *>(buttons[1]);
@@ -246,7 +247,7 @@ int main() {
 
   // A new list: the same entry, a new screen, the old buttons are no longer ours.
   CHECK(Press(buttons[0]) == 1);
-  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"New first", L""}, {L"B", L""}, {L"C", L""}}));
+  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {{L"New first", L""}, {L"B", L""}, {L"C", L""}}}}));
   CHECK(ConsumeClicked() == -1);
   nodes = Get(*tree, kBaseNodes);
   CHECK(nodes.count == 4 && nodes[2] == P(entry));
@@ -259,9 +260,30 @@ int main() {
 
   // The same number of items: only the texts change.
   CHECK(Press(newButtons[0]) == 1);
-  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"A", L""}, {L"B", L""}, {L"C", L"help C"}}));
+  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {{L"A", L""}, {L"B", L""}, {L"C", L"help C"}}}}));
   CHECK(ConsumeClicked() == -1 && Ref(entry, kLayerToPush) == newLayer && g_texts["CMF_ITEM_2_HELP"] == L"help C");
   CHECK(Press(newButtons[2]) == 1 && ConsumeClicked() == 2);
+
+  // Two tabs: each has its own buttons, a press reports the item's place in the whole list.
+  // A tab without items is left out.
+  const std::vector<Tab> two = {{L"Missions", {{L"A", L""}, {L"B", L""}}}, {L"Empty", {}}, {L"Hosts", {{L"H1", L"h"}, {L"H2", L""}, {L"H3", L""}}}};
+  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", two));
+  const Record *tabbed = Ref(entry, kLayerToPush);
+  const Values tabs = Get(*Ref(tabbed, kOverviewTree), kBaseNodes);
+  CHECK(tabbed != newLayer && tabs.count == 2);
+  const Record *hosts = reinterpret_cast<const Record *>(tabs[1]);
+  CHECK(Text(hosts, kName) == "CMF_TAB_1" && g_texts["CMF_TAB_1"] == L"Hosts");
+  const Values hostButtons = Get(*Ref(hosts, kDetailTree), kBaseNodes);
+  CHECK(hostButtons.count == 3 && Get(*Ref(reinterpret_cast<const Record *>(tabs[0]), kDetailTree), kBaseNodes).count == 2);
+  CHECK(Text(Ref(reinterpret_cast<const Record *>(hostButtons[0]), kComponentData), kName) == "CMF_ITEM_2" && g_texts["CMF_ITEM_2"] == L"H1");
+  CHECK(Press(hostButtons[1]) == 1 && ConsumeClicked() == 3);
+  // While the menu is up only texts may change: another layout is refused, the same one is taken.
+  CHECK(!Publish(L"CUSTOM MISSIONS", L"Custom Missions", {{L"Missions", {{L"A", L""}}}}, true));
+  CHECK(Ref(entry, kLayerToPush) == tabbed && g_texts["CMF_ITEM_2"] == L"H1");
+  const std::vector<Tab> marked = {{L"Missions", {{L"A", L""}, {L"B", L""}}}, {L"Hosts", {{L"> H1", L"h"}, {L"H2", L""}, {L"H3", L""}}}};
+  CHECK(Press(hostButtons[0]) == 1);
+  CHECK(Publish(L"CUSTOM MISSIONS", L"Custom Missions", marked, true));
+  CHECK(Ref(entry, kLayerToPush) == tabbed && g_texts["CMF_ITEM_2"] == L"> H1" && ConsumeClicked() == 2);
 
   // The layer stack.
   SetDepth(2);

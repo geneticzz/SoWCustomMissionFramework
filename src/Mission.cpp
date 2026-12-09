@@ -671,6 +671,26 @@ bool Place(const std::string &quest, bool host, world::Position &at) {
   return record && PlaceOf(QuestOf(record), at);
 }
 
+std::vector<std::string> Hosts(bool all) {
+  std::vector<std::string> hosts;
+  const uintptr_t manager = db::QuestManager();
+  const uintptr_t outposts = db::Record("Quest/Types", "SpawnCondition");
+  uintptr_t entries = 0;
+  uint32_t count = 0;
+  if (!manager || !Rva(kQuestVtableRva) || !Read(manager + kTableOffset, entries) || !Read(manager + kTableOffset + 8, count) ||
+      count > 100000)
+    return hosts;
+  for (uint32_t i = 0; i < count; ++i) {
+    uintptr_t record = 0, quest = 0;
+    world::Position at{};
+    if (Read(entries + kEntrySize * i, record) && record && Read(entries + kEntrySize * i + kEntryQuestOffset, quest) &&
+        PlaceOf(quest, at) && (all || Get(*reinterpret_cast<const Record *>(record), kTypeProperty).First() == outposts))
+      hosts.push_back(db::RecordName(record));
+  }
+  std::sort(hosts.begin(), hosts.end());
+  return hosts;
+}
+
 std::vector<std::pair<std::string, world::Position>> Places() {
   std::vector<std::pair<std::string, world::Position>> places;
   const uintptr_t manager = db::QuestManager();

@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 namespace cmf::menu {
 namespace {
@@ -70,6 +72,7 @@ ItemKeys KeysOf(size_t item) {
   std::snprintf(keys.help, sizeof(keys.help), "CMF_ITEM_%zu_HELP", item);
   return keys;
 }
+std::string TabKey(size_t tab) { return "CMF_TAB_" + std::to_string(tab); }
 
 const Allocate kAllocate = Keep;
 
@@ -80,6 +83,7 @@ uintptr_t *g_buttonInputSlot = nullptr;
 // records in item order. Swapped whole, never freed.
 std::atomic<const uint64_t *> g_buttons{nullptr};
 std::atomic<int> g_clicked{-1};
+std::vector<size_t> g_layout; // the screen as built: how many buttons each of its tabs has
 
 // Our entry of the pause menu.
 Record *g_entry = nullptr;
@@ -183,10 +187,13 @@ bool Fail(const char *why) {
   return false;
 }
 
-// A copy of the Options screen with one tab of `count` buttons. `buttons`
-// gets what the input hook reads. The records hold text keys and paths as
-// pointers and outlive the DLL, so those are kept too.
-bool BuildScreen(Record *const *src, size_t count, Record *&layer, const uint64_t *&buttons) {
+// A copy of the Options screen with one tab for every entry of `layout`, each
+// with that many buttons. `buttons` gets what the input hook reads. The
+// records hold text keys and paths as pointers and outlive the DLL, so those
+// are kept too.
+bool BuildScreen(Record *const *src, const std::vector<size_t> &layout, Record *&layer, const uint64_t *&buttons) {
+  size_t count = 0;
+  for (const size_t items : layout) count += items;
   const Values labelData = Get(*src[SrcButton], kComponentData);
   if (!labelData.First()) return Fail("the source button has no label");
   const Record &labelSource = *reinterpret_cast<const Record *>(labelData.First());
@@ -214,17 +221,22 @@ bool BuildScreen(Record *const *src, size_t count, Record *&layer, const uint64_
     list[i + 1] = Ptr(button);
   }
 
-  Record *detail = Clone(*src[SrcDetail], kAllocate);
-  Record *tab = Clone(*src[SrcTab], kAllocate);
-  if (!SetList(*detail, kBaseNodes, list + 1, static_cast<uint16_t>(count), kAllocate) ||
-      !Set(*tab, kName, Ptr(titleKey), kAllocate) || !Set(*tab, kDetailTree, Ptr(detail), kAllocate))
-    return Fail("tab");
-  Set(*tab, kTabIcon, Ptr(KeepText(kIcon)), kAllocate);
+  std::vector<uint64_t> tabs;
+  const uint64_t *first = list + 1;
+  for (size_t i = 0; i < layout.size(); first += layout[i++]) {
+    Record *detail = Clone(*src[SrcDetail], kAllocate);
+    Record *tab = Clone(*src[SrcTab], kAllocate);
+    if (!SetList(*detail, kBaseNodes, first, static_cast<uint16_t>(layout[i]), kAllocate) ||
+        !Set(*tab, kName, Ptr(KeepText(TabKey(i))), kAllocate) || !Set(*tab, kDetailTree, Ptr(detail), kAllocate))
+      return Fail("tab");
+    Set(*tab, kTabIcon, Ptr(KeepText(kIcon)), kAllocate);
+    tabs.push_back(Ptr(tab));
+  }
 
   Record *overview = Clone(*src[SrcOverview], kAllocate);
   layer = Clone(*src[SrcLayer], kAllocate);
-  const uint64_t tabs[] = {Ptr(tab)};
-  if (!SetList(*overview, kBaseNodes, tabs, 1, kAllocate) || !Set(*layer, kOverviewTree, Ptr(overview), kAllocate) ||
+  if (!SetList(*overview, kBaseNodes, tabs.data(), static_cast<uint16_t>(tabs.size()), kAllocate) ||
+      !Set(*layer, kOverviewTree, Ptr(overview), kAllocate) ||
       !Set(*layer, kStatusHeaderNameOverride, Ptr(titleKey), kAllocate))
     return Fail("screen");
   buttons = list;
@@ -239,7 +251,18 @@ uintptr_t MenuManager() {
 }
 } // namespace
 
-bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, const std::vector<Item> &items) {
+bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, const std::vector<Tab> &tabs,
+             bool textsOnly) {
+  std::vector<size_t> layout;
+  std::vector<const Tab *> shown;
+  for (const Tab &tab : tabs)
+    if (!tab.items.empty()) {
+      layout.push_back(tab.items.size());
+      shown.push_back(&tab);
+    }
+  const uint64_t *buttons = g_buttons.load(std::memory_order_acquire);
+  const bool built = buttons != nullptr && layout == g_layout;
+  if (textsOnly && !built) return false;
   Record *src[SrcCount] = {};
   for (int i = 0; i < SrcCount; ++i) {
     src[i] = reinterpret_cast<Record *>(db::Record(kSources[i][0], kSources[i][1]));
@@ -249,7 +272,7 @@ bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, co
     }
   }
   // The game was never seen with a tab that holds no widget.
-  if (items.empty()) return Fail("no items");
+  if (layout.empty()) return Fail("no items");
   Record *tree = src[SrcPauseTree];
   const Values current = Get(*tree, kBaseNodes);
   if (!current.count) return Fail("the pause menu has no entries");
@@ -259,19 +282,25 @@ bool Publish(const std::wstring &entryLabel, const std::wstring &screenTitle, co
 
   strings::Set(kEntryKey, entryLabel);
   strings::Set(kTitleKey, screenTitle);
-  for (size_t i = 0; i < items.size(); ++i) {
-    const ItemKeys keys = KeysOf(i);
-    strings::Set(keys.name, items[i].label);
-    strings::Set(keys.help, items[i].help);
+  size_t item = 0;
+  for (size_t i = 0; i < shown.size(); ++i) {
+    strings::Set(TabKey(i).c_str(), shown[i]->title);
+    for (const Item &entry : shown[i]->items) {
+      const ItemKeys keys = KeysOf(item++);
+      strings::Set(keys.name, entry.label);
+      strings::Set(keys.help, entry.help);
+    }
   }
+  if (textsOnly) return true;
 
-  // The records hold keys, not texts, so only another number of buttons needs
-  // a new screen. The entry (a copy of the pause menu's Options entry) then
-  // pushes that one; the old one stays, the game may still point at it.
-  const uint64_t *buttons = g_buttons.load(std::memory_order_acquire);
-  if (buttons == nullptr || buttons[0] != items.size()) {
+  // The records hold keys, not texts, so only other tabs or another number
+  // of buttons need a new screen. The entry (a copy of the pause menu's
+  // Options entry) then pushes that one; the old one stays, the game may
+  // still point at it.
+  if (!built) {
     Record *layer = nullptr;
-    if (!BuildScreen(src, items.size(), layer, buttons)) return false;
+    if (!BuildScreen(src, layout, layer, buttons)) return false;
+    g_layout = layout;
     if (g_entry == nullptr) {
       Record *node = Clone(*src[SrcPauseOptions], kAllocate);
       if (!Set(*node, kNodeLabel, Ptr(KeepText(kEntryKey)), kAllocate)) return Fail("pause menu entry");

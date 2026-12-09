@@ -40,6 +40,10 @@ Status Current();
 // belongs to another region, or its name is unknown). For a `host` the
 // game's quest of the same kind that stands in for it in this region counts.
 bool Place(const std::string &quest, bool host, world::Position &at);
+// The game's quests a mission can run on where the player is: those with a
+// place in the loaded region. Outpost and fort
+// missions, or with `all` every kind. Sorted by name.
+std::vector<std::string> Hosts(bool all);
 // Every quest of the game that has a place in the loaded region.
 std::vector<std::pair<std::string, world::Position>> Places();
 
