@@ -8,7 +8,7 @@ Notepad and send it to a friend.
 The framework is the part everybody needs: one DLL that reads the mission
 files and runs them through the game's own quest system.
 
-Version 0.1.0.
+Version 0.1-Alpha.
 
 ## What you need
 
@@ -18,7 +18,9 @@ Version 0.1.0.
 
 ## Install
 
-1. Put `SoWCustomMissionFramework.dll` into `<game>\x64\plugins\`.
+1. Get `SoWCustomMissionFramework.dll` from the
+   [releases](https://github.com/geneticzz/SoWCustomMissionFramework/releases)
+   and put it into `<game>\x64\plugins\`.
 2. Make a folder `<game>\x64\plugins\Missions\` and put mission files in it.
    The three files in `missions` here are a start.
 3. Start the game and load your save.
