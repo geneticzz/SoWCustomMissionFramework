@@ -218,6 +218,9 @@ std::string Rewrite() {
   Record *donor = Own(g_run.donor);
   if (objective == nullptr || donor == nullptr) return "the quest's records are not as expected";
   bool ok = SetText(*objective, kNameProperty, kObjectiveKey);
+  // The game's goals pick their line from a list by who is to be killed
+  // ("Kill 30 hunters"), which would win over the name: ours is the one text.
+  if (FindDescriptor(*objective, NameHash("NamePicker")) != nullptr) Clear(*objective, NameHash("NamePicker"), kAllocate);
   if (own || def.ownRule) ok = Set(*objective, NameHash("AutoObjective"), rule, kAllocate) && ok;
   if (own || def.count > 0)
     ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.target), kAllocate) && ok;
