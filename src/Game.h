@@ -50,5 +50,6 @@ const char *KeepText(std::string_view text);
 const wchar_t *KeepWide(std::wstring_view text);
 
 std::wstring Widen(std::string_view utf8);
+std::string Narrow(std::wstring_view wide);
 
 } // namespace cmf

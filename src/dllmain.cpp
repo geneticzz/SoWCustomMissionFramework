@@ -40,13 +40,6 @@ std::string g_notice;   // why the last pick did not start
 uintptr_t g_player = 0;
 uint64_t g_playerSince = 0, g_nextScan = 0, g_nextCommand = 0, g_nextMenuStep = 0;
 
-std::string Narrow(const std::wstring &wide) {
-  const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-  std::string text(static_cast<size_t>(size > 0 ? size : 0), '\0');
-  if (size > 0) WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), size, nullptr, nullptr);
-  return text;
-}
-
 std::string ReadFile(const fs::path &path) {
   std::ifstream in(path, std::ios::binary);
   std::ostringstream text;
@@ -208,7 +201,7 @@ void OnGameThread() {
   }
   if (now >= g_nextScan) {
     g_nextScan = now + kScanMs;
-    if (const int was = world::RaiseAiLimit()) Log("the game's limit of %d characters in the world is now 200", was);
+    if (const int was = world::RaiseAiLimit()) Log("the game's limit of %d characters in the world is now 255", was);
     if (!mission::Running()) Scan();
     if (inWorld && g_menuStale && menu::Depth() == 0) PublishMenu();
   }

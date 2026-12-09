@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <regex>
 #include <vector>
 
 namespace cmf::mission {
@@ -84,6 +85,7 @@ struct Run {
   std::vector<int> wanted, placed;  // per wave: fighters queued and standing
   std::vector<uintptr_t> captains;  // captains this mission called, so none is asked twice
   std::vector<uintptr_t> fighters;  // everyone placed, for the clean-up
+  uintptr_t chief = 0;              // the captain given to a hosted quest
 } g_run;
 std::string g_last = "No mission has run yet.";
 int g_made = 0;
@@ -153,9 +155,40 @@ Record *Own(uintptr_t address) {
   return record;
 }
 
+std::vector<std::string> g_named; // text keys of the game that carry a chief's name for now
+
 void RestoreEdits() {
   for (auto it = g_run.edits.rbegin(); it != g_run.edits.rend(); ++it) Restore(*it->record, it->original);
   g_run.edits.clear();
+  for (const std::string &key : g_named) strings::Unset(key.c_str());
+  g_named.clear();
+}
+
+// A line of the game with a name put where it leaves room for one (a
+// printf, brace, bracket or angle token), else behind it.
+std::wstring WithName(std::wstring text, const std::wstring &name) {
+  static const std::wregex token(LR"(%[0-9$]*[sS]|\{[^}]*\}|\[[^\]]*\]|<[^>]*>)");
+  std::wsmatch found;
+  if (std::regex_search(text, found, token)) return text.replace(static_cast<size_t>(found.position(0)), static_cast<size_t>(found.length(0)), name);
+  return text + (text.empty() || text.back() == L' ' ? L"" : L" ") + name;
+}
+
+// The goals of a hosted quest that come after the first name its captain
+// ("Defeat ..."). The game takes that name from the Nemesis event the quest
+// does not have here, so those lines get the chief's name from us.
+void NameChief() {
+  const std::wstring name = strings::Stock(world::CaptainNameId(g_run.chief));
+  const Values objectives = Get(*reinterpret_cast<const Record *>(g_run.donor), NameHash("Objectives"));
+  for (int i = 1; i < objectives.count; ++i) {
+    const std::vector<const char *> keys = Texts(*reinterpret_cast<const Record *>(objectives[i]), kNameProperty);
+    if (keys.empty()) continue;
+    const std::wstring line = strings::Stock(NameHash(keys[0]));
+    Log("goal %d of the quest reads \"%s\"; its captain is %s", i + 1, Narrow(line).c_str(),
+        name.empty() ? "unknown" : Narrow(name).c_str());
+    if (name.empty() || line.empty()) continue;
+    strings::Set(keys[0], WithName(line, name));
+    g_named.emplace_back(keys[0]);
+  }
 }
 
 bool SetText(Record &r, uint32_t property, const char *key) {
@@ -431,7 +464,10 @@ std::string Begin() {
       const bool assigned = !chiefs.empty() && AssignJobs(g_run.quest, jobs.data(), chiefs.data(), chiefs.size());
       Log("%s has %zu place(s) for captains: %zu of the region's given to it%s", db::RecordName(g_run.donor).c_str(),
           jobs.size(), assigned ? chiefs.size() : size_t{0}, assigned ? "" : " (it may not be possible to finish)");
-      if (assigned) g_run.captains = chiefs;
+      if (assigned) {
+        g_run.captains = chiefs;
+        g_run.chief = chiefs.front();
+      }
     }
   } else if (QuestOf(g_run.donor)) {
     return "the game's test quest is in use";
@@ -444,6 +480,7 @@ std::string Begin() {
   g_run.target = g_run.hosted && def.count == 0 ? static_cast<int>(stock) : def.Target();
   if (g_run.target < 1) g_run.target = 1;
   if (std::string wrong = Rewrite(); !wrong.empty()) return wrong;
+  if (g_run.chief) NameChief();
   if (const uintptr_t entry = EntryOf(g_run.donor)) g_run.haveSaved = Read(entry + kEntrySavedOffset, g_run.saved);
   world::Position at{};
   world::PlayerPosition(at);

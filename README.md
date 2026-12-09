@@ -90,13 +90,16 @@ In the sources, after 0.1-Alpha, and seen in the game once:
 - A mission hosted on an outpost mission: you are taken there and the game's
   own mission starts and brings its garrison.
 - More characters at once. The game lets 24 of its ambient characters live
-  at a time and has room for 200. With the framework installed that limit is
-  200, all the time, so big missions get their fighters.
+  at a time. With the framework installed that limit is 255, the most the
+  game's own settings take, all the time. The game has 200 slots for them;
+  what it does past 200 is not tried. A mod that already set the limit to
+  200 or more is left alone.
 
 Not there yet, or not tried:
 
-- A hosted mission's chief. He did not come in the first try; the fix is in
-  the sources and not tried yet. The same goes for the ending screen.
+- A hosted mission's chief comes out now, but the game left his name out of
+  the goal on screen. The fix for the name is in the sources and not tried
+  yet. The ending screen is not confirmed either.
 
 - The region map does not show the markers. You find them by the beam.
 - Missions are "defeat this many enemies", with waves, limits and rewards.

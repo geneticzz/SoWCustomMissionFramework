@@ -53,7 +53,7 @@ constexpr uint32_t kSpawnMemberRva = 0x1A927F8;      // (request) -> NPC; binds 
 constexpr uint32_t kSpawnManagerRva = 0x26FFBE8;
 constexpr uintptr_t kAiLimitOffset = 0x180, kAiSlotPoolOffset = 0x1D0, kAiSlotFirstOffset = 0x98,
                     kAiSlotStride = 0x148, kAiSlotOffOffset = 0xE8;
-constexpr int32_t kAiSlots = 200;
+constexpr int32_t kAiSlots = 200, kAiLimit = 255; // the pool's size; the most the game's own configuration takes
 constexpr uintptr_t kEconomyOffset = 9032;            // player -> economy
 constexpr uint32_t kCurrencyStatRva = 0x1BCAF30;      // (economy) -> the Mirian stat
 constexpr uint32_t kStatRecordRva = 0x36A17C;         // (economy, stat) -> record; +32 the count
@@ -343,6 +343,11 @@ int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc) {
   return npc && Read(captain + kMemberNpcOffset, live) && live == npc ? 1 : 0;
 }
 
+uint32_t CaptainNameId(uintptr_t captain) {
+  uint32_t id = 0;
+  return captain && Read(captain + 0x170, id) ? id : 0;
+}
+
 int RaiseAiLimit() {
   uintptr_t manager = 0, pool = 0;
   int32_t limit = 0;
@@ -354,7 +359,7 @@ int RaiseAiLimit() {
   // Every slot must be readable before anything is changed.
   for (int32_t i = 0; i < kAiSlots; ++i)
     if (!Read(pool + kAiSlotFirstOffset + kAiSlotStride * static_cast<uintptr_t>(i) + kAiSlotOffOffset, off)) return 0;
-  if (!Write(manager + kAiLimitOffset, kAiSlots)) return 0;
+  if (!Write(manager + kAiLimitOffset, kAiLimit)) return 0;
   for (int32_t i = 0; i < kAiSlots; ++i)
     Write(pool + kAiSlotFirstOffset + kAiSlotStride * static_cast<uintptr_t>(i) + kAiSlotOffOffset, uint8_t{0});
   return limit;

@@ -31,6 +31,8 @@ std::vector<uintptr_t> Captains(bool followers);
 // stands there (`npc`), 0: the game refused, -1: his looks are still
 // loading, ask again.
 int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc);
+// The text id of a captain's name, for the game's string table.
+uint32_t CaptainNameId(uintptr_t captain);
 // False for a dead or removed NPC, and for a bad pointer.
 bool Alive(uintptr_t npc);
 // Asks the game to take the NPC away once the player does not see it.
@@ -38,10 +40,11 @@ bool Despawn(uintptr_t npc);
 // Pays the player; false when the player's purse cannot be reached.
 bool AddMirian(uint32_t amount);
 
-// The game lets 24 characters be in the world at a time by default and has
-// room for 200. Sets that limit to 200 when it is lower (the game puts its
-// own value back with every region). Returns the limit it found when it
-// changed it, else 0.
+// The game lets 24 ambient characters live at a time by default. Its limit
+// can be 255 at most, and it has 200 slots for them. Sets the limit to 255
+// and switches every slot on when the limit is under 200 (so another mod's
+// 200 is left alone; the game puts its own value back with every region).
+// Returns the limit it found when it changed it, else 0.
 int RaiseAiLimit();
 
 // The region the player is in: its record (0 while none is loaded) and that

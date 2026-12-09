@@ -215,10 +215,13 @@ while `+0x180` (the limit) is at least the request plus `+0x190` (who lives
 now): `0x1A92F18`. The game's setter (`0x5C133C`) writes the limit from its
 configuration (24 by default) and then walks a fixed pool, `*(manager +
 0x1D0)`, 200 slots from `+0x98`, 0x148 bytes each, and switches on as many
-as the limit says (byte `+0xE8` of a slot is "off"). 200 slots is all there
-is, so 200 is the most. The framework writes 200 and switches every slot on,
-and does so again whenever it finds a lower value: the game puts its own
-back with every region. Limits that sit in the spawners' own data (per
+as the limit says (byte `+0xE8` of a slot is "off"). The configuration
+takes a limit up to 255; the pool has 200 slots. The framework writes 255
+and switches every slot on, which is what the game's setter would do for a
+configuration of 255, and does so again whenever it finds a value under
+200: the game puts its own back with every region, and a mod that keeps the
+limit at 200 is not fought. What the game does once more than 200 live is
+not tried. Limits that sit in the spawners' own data (per
 scenario, per group) are not touched.
 
 ## Hosted missions
@@ -237,8 +240,14 @@ a start on demand does not have. So the framework fills the quest's job list
 `0x4FC51C(list, member, job record, 0, 0)` and clears the byte at `+1171` so
 the game does not refill it. The jobs are the `JobsToFill` of the quest's
 `JobSetupSimple`, or the `Quest/Jobs/Definition` record named like its
-`JobSetup` (the outposts' `SC_Warchief`). Without this the chief never came
-(seen in the game); with it: not tried yet.
+`JobSetup` (the outposts' `SC_Warchief`). Without this the chief never came;
+with it he does (both seen in the game).
+
+The goal that names him ("Defeat ...") came out without the name: the game
+takes it from the Nemesis event. The framework answers that goal's text key
+itself for the length of the mission: the game's own line (asked from the
+string table behind our hook) with the captain's name (text id at member
+`+0x170`) put where the line leaves room for one. Not tried yet.
 
 A host that belongs to another region is replaced by a quest of the same
 type in the loaded region that has an object and is not running.
