@@ -52,7 +52,7 @@ Every line is a key, then a space, then its value.
   `Gate #2` the `#2` is dropped.
 - The order of the lines is up to you. Only the order of the `wave` lines
   matters, because of `after`.
-- Each key goes in once. Only `wave` and `reward item` can be repeated.
+- Each key goes in once. Only `wave`, `ally`, `reinforce` and `reward item` can be repeated.
 
 ## The keys
 
@@ -62,7 +62,8 @@ Every line is a key, then a space, then its value.
 | `objective` | The goal the game shows on screen while you play. Needed. | |
 | `desc` | A longer description. | |
 | `wave` | A group of enemies. See below. | 1 to 50 enemies |
-| `ally` | A group of fighters on your side. See below. | 1 to 50 fighters; 40 `wave` and `ally` lines together |
+| `ally` | A group of fighters on your side. See below. | 1 to 50 fighters |
+| `reinforce` | A group on your side that comes when you call it. See below. | 1 to 50 fighters; 40 `wave`, `ally` and `reinforce` lines together |
 | `count` | How many kills end the mission. | 1 to 255 |
 | `rule` | What counts as a kill. | a name from `rules.md` |
 | `time` | Time limit in seconds. The mission fails when it runs out. | up to 3600 |
@@ -125,6 +126,18 @@ that bring those kills.
 
 With allies in the fight, use `rule Kill_AnyEnemy`: it counts every enemy
 that dies, not only the ones you kill yourself.
+
+### reinforce
+
+    reinforce Gondorian_Soldier x6
+    reinforce Warg_Tamed x3
+    reinforce captain x2
+
+A `reinforce` line is a group on your side that waits until you call it.
+Press F11 while the mission runs, or pick "Call reinforcements" in the
+Custom Missions menu. Each call brings one line, from the top of the file
+down, so three lines are three calls. The fighters appear close to you and
+are not counted, like allies. There is no `after=`: you decide when.
 
 ### count and rule
 
@@ -235,8 +248,9 @@ A mission has a `marker`, a `place` or a `host`, not more than one.
 
 The screen lists every mission, sorted by file name. The pane on the right
 shows its description, its Mirian reward and the region of its marker. Under
-the missions are "Abandon mission", which fails the mission that is running,
-and "Log my position".
+the missions are "Call reinforcements" (the same as F11, it also says how
+many groups are left), "Abandon mission", which fails the mission that is
+running, and "Log my position".
 
 While a mission runs, the goal is on screen with its counter, like
 `0 / 3 Kill the three Uruks`. A mission ends when the count is reached, when
@@ -273,6 +287,7 @@ has to say goes into the log.
 |---|---|
 | `start first-blood.mission` | Starts that mission where you stand. |
 | `fail` | The same as "Abandon mission". |
+| `reinforce` | The same as F11: calls the next `reinforce` group. |
 | `status` | The state of the running mission, and where you stand. |
 | `list AI/Templates` | Writes the names of one of the game's lists into the log. `Quest/AutoObjectives` and `Interface/NavMarkerTypes` are the lists behind `rules.md` and `icons.md`. |
 | `icon QuestVendetta` | Puts a marker of that kind where you stand, to look at it. It stays until you leave the region. |

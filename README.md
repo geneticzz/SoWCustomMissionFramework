@@ -38,6 +38,9 @@ count and you get the rewards.
 A mission can also have a marker in the world, the blue beam the game's own
 missions start from. Walk into it and the mission starts.
 
+A mission can hold reinforcements back for you. Press F11 to call the next
+group to your side, or pick "Call reinforcements" in the same menu.
+
 To give up, pick "Abandon mission" in the same menu, or the game's own
 "Leave mission" entry.
 
@@ -100,6 +103,8 @@ Not there yet, or not tried:
   All three are built and not tried yet.
 - The limit of 255 characters is not tried without another mod that
   already raises it.
+- Reinforcements you call yourself (F11, or "Call reinforcements" in the
+  menu) are built and not tried yet.
 
 - The region map does not show the markers. You find them by the beam.
 - Missions are "defeat this many enemies", with waves, limits and rewards.

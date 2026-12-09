@@ -25,4 +25,9 @@ wave       Goblin x8 after=20       # ghuls
 wave       Troll_Cave after=24      # a graug
 wave       captain x2 after=26
 
+# Held back until you call them: F11, or "Call reinforcements" in the menu.
+reinforce  Gondorian_Soldier x6
+reinforce  Warg_Tamed x3
+reinforce  captain x2            # two more of your own captains
+
 reward     mirian 5000

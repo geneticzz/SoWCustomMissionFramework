@@ -29,13 +29,14 @@ constexpr uint64_t kScanMs = 2000, kCommandMs = 500, kMenuStepMs = 300;
 constexpr uint64_t kSettleMs = 8000;
 // The pause menu writes its entries in capitals.
 constexpr const wchar_t *kMenuEntry = L"CUSTOM MISSIONS", *kMenuTitle = L"Custom Missions";
+constexpr int kReinforceKey = VK_F11; // calls the running mission's next reinforcements
 
 std::vector<MissionDef> g_missions;
 std::wstring g_stamp;   // the mission folder as last read: names and write times
 bool g_menuStale = true;
 int g_picked = -1;      // the menu item to act on once the menus are closed
 bool g_pickedFromMenu = false;
-bool g_wasRunning = false;
+bool g_wasRunning = false, g_keyHeld = false;
 std::string g_notice;   // why the last pick did not start
 uintptr_t g_player = 0;
 uint64_t g_playerSince = 0, g_nextScan = 0, g_nextCommand = 0, g_nextMenuStep = 0;
@@ -82,6 +83,9 @@ void PublishMenu() {
     if (def.errors.empty() && !def.hostQuest.empty()) help += " It runs on the game's " + def.hostQuest + ".";
     items.push_back({Widen(def.name.empty() ? def.file : def.name), Widen(help)});
   }
+  items.push_back({L"Call reinforcements",
+                   Widen("Brings the next group of the running mission's reinforcements to your side. F11 does the same while "
+                         "you play. Groups left to call: " + std::to_string(mission::Current().reinforcements) + ".")});
   items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
   items.push_back({L"Log my position", L"For mission authors: writes the line that puts a mission's marker where you stand into "
                                        L"SoWCustomMissionFramework.log."});
@@ -104,12 +108,26 @@ void LogPosition() {
     Log("where you stand: marker %s %.0f %.0f %.0f", world::Region().c_str(), at[0], at[1], at[2]);
 }
 
+void Reinforce() {
+  Log("reinforcements: %s", mission::Reinforce().c_str());
+  g_menuStale = true; // the menu says how many groups are left
+}
+
+// True while the key is held and the game is the window in front.
+bool KeyDown(int key) {
+  DWORD process = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &process);
+  return process == GetCurrentProcessId() && (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
 // A pick from the menu (the player is taken to the mission's spot), or a
 // marker the player walked into.
 void Act(size_t item, bool fromMenu) {
   if (item < g_missions.size())
     StartMission(g_missions[item], fromMenu);
   else if (item == g_missions.size())
+    Reinforce();
+  else if (item == g_missions.size() + 1)
     mission::Fail();
   else
     LogPosition();
@@ -136,6 +154,8 @@ void Commands() {
         Log("no mission file called %s", rest.c_str());
     } else if (verb == "fail") {
       mission::Fail();
+    } else if (verb == "reinforce") {
+      Reinforce();
     } else if (verb == "list") {
       const auto records = db::Records(rest.c_str());
       for (const auto &[name, record] : records) Log("  %s", name.c_str());
@@ -175,6 +195,10 @@ void OnGameThread() {
   const bool running = mission::Running();
   if (g_wasRunning && !running) g_menuStale = true; // the last result changed
   g_wasRunning = running;
+
+  const bool key = KeyDown(kReinforceKey);
+  if (key && !g_keyHeld && running && menu::Depth() == 0) Reinforce();
+  g_keyHeld = key;
 
   if (const int clicked = menu::ConsumeClicked(); clicked >= 0) {
     g_picked = clicked;

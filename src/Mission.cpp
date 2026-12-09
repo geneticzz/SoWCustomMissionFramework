@@ -605,7 +605,7 @@ void Tick() {
   }
   const int progress = Progress();
   for (size_t i = 0; i < g_run.def.waves.size(); ++i)
-    if (!g_run.waveDone[i] && progress >= g_run.def.waves[i].after) {
+    if (!g_run.waveDone[i] && !g_run.def.waves[i].reinforce && progress >= g_run.def.waves[i].after) {
       g_run.waveDone[i] = true;
       QueueWave(i);
     }
@@ -632,9 +632,31 @@ void Fail() {
   Log("abandon asked: %s", QuestCall(kFailQuestRva, g_run.quest) ? "done" : "FAULT");
 }
 
+namespace {
+int ReinforcementsLeft() {
+  int left = 0;
+  for (size_t i = 0; i < g_run.def.waves.size(); ++i) left += g_run.def.waves[i].reinforce && !g_run.waveDone[i];
+  return left;
+}
+} // namespace
+
+std::string Reinforce() {
+  if (g_run.phase != Run::Phase::Running || g_run.state != kActive) return "no mission is under way";
+  const std::vector<MissionWave> &waves = g_run.def.waves;
+  for (size_t i = 0; i < waves.size(); ++i)
+    if (waves[i].reinforce && !g_run.waveDone[i]) {
+      g_run.waveDone[i] = true;
+      QueueWave(i);
+      return std::to_string(g_run.wanted[i]) + " " + waves[i].enemy + " on the way (wave " + std::to_string(i + 1) + "), " +
+             std::to_string(ReinforcementsLeft()) + " more group(s) to call";
+    }
+  return "this mission has no reinforcements left";
+}
+
 Status Current() {
   Status status;
   status.running = Running();
+  status.reinforcements = ReinforcementsLeft();
   status.state = g_run.state;
   status.progress = status.running ? Progress() : 0;
   status.target = g_run.target;

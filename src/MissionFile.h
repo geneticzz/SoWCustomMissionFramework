@@ -19,7 +19,8 @@ struct MissionWave {
   std::string enemy; // an entry of the game's AI/Templates list, or `captain`: one of the region's captains
   int count = 1;     // how many
   int after = 0;     // the wave appears once this many kills are counted (0: at the start)
-  bool ally = false; // an `ally` line: fighters on the player's side, not counted
+  bool ally = false; // an `ally` or `reinforce` line: fighters on the player's side, not counted
+  bool reinforce = false; // a `reinforce` line: they come when the player calls them
 };
 
 struct MissionDef {
@@ -55,7 +56,7 @@ namespace mission_file {
 
 inline constexpr int kMaxCount = 255; // the most a mission counts: the game keeps an objective's progress in one byte
 inline constexpr int kMaxCoordinate = 10000000; // centimetres from the region's origin
-inline constexpr size_t kMaxWaves = 40; // wave and ally lines together
+inline constexpr size_t kMaxWaves = 40; // wave, ally and reinforce lines together
 inline constexpr int kMaxWaveCount = 50; // enemies in one wave
 inline constexpr size_t kMaxRewardItems = 10;
 
@@ -169,16 +170,20 @@ struct Parser {
     }
   }
 
-  // <name> [x<n>] [after=<k>], for a `wave` and for an `ally` line
-  void Wave(std::string_view rest, bool ally) {
-    const std::string_view example =
-        ally ? ". Write it like: ally Gondorian_Soldier x3 after=2" : ". Write it like: wave Orc_Infantry x3 after=2";
-    const std::string_view what = ally ? "this ally line" : "this wave";
-    if (rest.empty()) return Fail(Join(ally ? "'ally'" : "'wave'", " has nothing after it", example));
+  // <name> [x<n>] [after=<k>], for a `wave` and an `ally` line; a
+  // `reinforce` line has no after=
+  void Wave(std::string_view rest, std::string_view key) {
+    const bool ally = key != "wave", call = key == "reinforce";
+    const std::string example = Join(". Write it like: ", key, call   ? " Gondorian_Soldier x3"
+                                                               : ally ? " Gondorian_Soldier x3 after=2"
+                                                                      : " Orc_Infantry x3 after=2");
+    const std::string what = ally ? Join("this ", key, " line") : "this wave";
+    if (rest.empty()) return Fail(Join("'", key, "' has nothing after it", example));
     if (def.waves.size() >= kMaxWaves)
-      return Fail(Join("a mission has at most ", std::to_string(kMaxWaves), " wave and ally lines"));
+      return Fail(Join("a mission has at most ", std::to_string(kMaxWaves), " wave, ally and reinforce lines"));
     MissionWave wave;
     wave.ally = ally;
+    wave.reinforce = call;
     wave.enemy = TakeWord(rest);
     if (WaveCount(wave.enemy) || Lower(wave.enemy).starts_with("after="))
       return Fail(Join(what, ally ? " has no name" : " has no enemy name", example));
@@ -186,6 +191,7 @@ struct Parser {
     while (!rest.empty()) {
       const std::string_view word = TakeWord(rest);
       if (Lower(word).starts_with("after=")) {
+        if (call) return Fail("a reinforce line has no 'after=': these fighters come when you call them");
         if (hasAfter) return Fail(Join(what, " has 'after=' twice"));
         hasAfter = true;
         if (!Number("'after='", "", word.substr(6), 0, kMaxCount, wave.after)) return;
@@ -193,7 +199,7 @@ struct Parser {
         if (hasCount) return Fail(Join(what, " has two counts"));
         hasCount = true;
         if (*count < 1 || *count > kMaxWaveCount)
-          return Fail(Join(ally ? "an ally line" : "a wave", " has from 1 to ", std::to_string(kMaxWaveCount),
+          return Fail(Join(call ? "a reinforce line" : ally ? "an ally line" : "a wave", " has from 1 to ", std::to_string(kMaxWaveCount),
                            ally ? " fighters, not '" : " enemies, not '", word, "'"));
         wave.count = static_cast<int>(*count);
       } else {
@@ -286,9 +292,9 @@ struct Parser {
       if (distance > 0 && distance < 500)
         return Fail(Join("'leave' must be 0 (no limit) or from 500 to 100000 centimetres, not ", value));
       def.leaveDistance = distance;
-    } else if (key == "wave" || key == "ally") {
+    } else if (key == "wave" || key == "ally" || key == "reinforce") {
       const size_t before = errors.size();
-      Wave(value, key == "ally");
+      Wave(value, key);
       waveBad = waveBad || errors.size() != before;
     } else if (key == "marker") {
       Marker(value);
@@ -302,7 +308,7 @@ struct Parser {
       Reward(value);
     } else {
       Fail(Join("unknown key '", key,
-                "'. The keys are name, desc, objective, count, rule, wave, ally, time, leave, radius, reward, marker, place, icon, host"));
+                "'. The keys are name, desc, objective, count, rule, wave, ally, reinforce, time, leave, radius, reward, marker, place, icon, host"));
     }
   }
 

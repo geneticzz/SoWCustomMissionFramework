@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `reinforce`: a group on your side that comes when you call it. F11 while
+  the mission runs, or "Call reinforcements" in the Custom Missions menu.
+  Each call brings the next `reinforce` line of the mission file.
+- New command `reinforce`, the same as F11.
+
 ## 0.2-Alpha
 
 New keys for mission files (docs/mission-format.md):

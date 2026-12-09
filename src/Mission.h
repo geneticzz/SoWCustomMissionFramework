@@ -16,6 +16,7 @@ struct Status {
   int progress = 0, target = 0;
   std::string name;          // the running mission's file
   std::string last;          // how the last mission ended, in words
+  int reinforcements = 0;    // groups the player can still call
 };
 
 // Adds an error to `def` for every enemy, rule or reward item the game does
@@ -30,6 +31,9 @@ void Tick();
 bool Running();
 // Ends the running mission as failed.
 void Fail();
+// Calls the running mission's next `reinforce` group to the player's side.
+// Says what came of it.
+std::string Reinforce();
 Status Current();
 // Where one of the game's own quests starts in the loaded region: its
 // trigger, else its quest object. False when it has no object here (it

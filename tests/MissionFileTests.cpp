@@ -288,6 +288,27 @@ void TestAllies() {
   assert(OneError("ally Gondorian_Soldier x51", "from 1 to 50"));
 }
 
+void TestReinforce() {
+  // A reinforce line is a group on the player's side that waits for the player's call.
+  const MissionDef def = Parse("name A\nobjective B\nwave Orc_Infantry x6\nreinforce Gondorian_Soldier x4\nREINFORCE captain\n");
+  assert(def.errors.empty() && def.waves.size() == 3 && def.Target() == 6);
+  assert(!def.waves[0].reinforce && !def.waves[0].ally);
+  assert(def.waves[1].reinforce && def.waves[1].ally && def.waves[1].enemy == "Gondorian_Soldier" && def.waves[1].count == 4);
+  assert(def.waves[2].reinforce && def.waves[2].enemy == "captain" && def.waves[2].count == 1);
+  assert(!Parse("name A\nobjective B\nwave Orc_Infantry\nally Warg_Tamed\n").waves[1].reinforce);
+  // The player decides when they come: no after=.
+  assert(OneError("reinforce Gondorian_Soldier x2 after=2", "no 'after='"));
+  assert(OneError("reinforce", "'reinforce' has nothing after it"));
+  assert(OneError("reinforce x3", "no name"));
+  assert(OneError("reinforce Gondorian_Soldier x51", "from 1 to 50"));
+  assert(OneError("reinforce Gondorian_Soldier x2 x3", "two counts"));
+  // They count towards the forty lines, and bring nothing to count.
+  const MissionDef many = Parse(Waves(40, "wave Orc_Infantry") + "reinforce Gondorian_Soldier\n");
+  assert(many.errors.size() == 1 && Has(many, "line 43:", "at most 40"));
+  const MissionDef friends = Parse("name A\nobjective B\nreinforce Gondorian_Soldier x3\n");
+  assert(friends.errors.size() == 1 && Has(friends, "nothing to count", "wave"));
+}
+
 void TestAfterMistakes() {
   // `after` counts on the waves above it.
   assert(Parse("name A\nobjective B\nwave Orc_Infantry x3\nwave Orc_Archer x2 after=3\n").errors.empty());
@@ -451,6 +472,7 @@ int main() {
   TestNumberMistakes();
   TestWaveMistakes();
   TestAllies();
+  TestReinforce();
   TestAfterMistakes();
   TestMarker();
   TestPlaceAndHost();
