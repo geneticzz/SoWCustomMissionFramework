@@ -1,6 +1,7 @@
 // The .mission file format: what parses, and what every mistake reports.
 // Builds on its own:
 //   cl /std:c++20 /EHsc /W4 /I src tests\MissionFileTests.cpp
+#include "Files.h"
 #include "MissionFile.h"
 
 #ifdef NDEBUG
@@ -309,6 +310,121 @@ void TestReinforce() {
   assert(friends.errors.size() == 1 && Has(friends, "nothing to count", "wave"));
 }
 
+void TestStages() {
+  // A `stage` line starts the next goal: its own objective, rule, count and fighters.
+  const MissionDef def = Parse("name A\nobjective First\nwave Orc_Infantry x3\n\nstage\nobjective Second\n"
+                               "rule Kill_EnemyCaptain\ncount 1\nwave captain\nally Warg_Tamed after=0\n\n"
+                               "STAGE\nobjective Third\nwave Orc_Archer x4\nwave Orc_Infantry x2 after=4\n");
+  assert(def.errors.empty() && def.Stages() == 3 && def.more.size() == 2);
+  assert(def.Stage(0).objective == "First" && def.Stage(0).Target() == 3 && !def.Stage(0).ownRule);
+  assert(def.Stage(1).objective == "Second" && def.Stage(1).rule == "Kill_EnemyCaptain" && def.Stage(1).ownRule);
+  assert(def.Stage(1).Target() == 1 && def.Stage(1).waves.size() == 2 && def.Stage(1).waves[1].ally);
+  assert(def.Stage(2).Target() == 6 && def.Stage(2).rule == "PlayerKill_AnyKill_Enemy" && def.Stage(2).waves[1].after == 4);
+  assert(Parse("name A\nobjective B\nwave Orc_Infantry\n").Stages() == 1);
+  // Every stage needs its goal and something to count; after= looks at its own stage only.
+  const MissionDef bare = Parse("name A\nobjective B\nwave Orc_Infantry x3\nstage\n");
+  assert(bare.errors.size() == 2 && Has(bare, "line 4:", "stage 2 has no 'objective'") && Has(bare, "line 4:", "stage 2 has nothing to count"));
+  const MissionDef late = Parse("name A\nobjective B\nwave Orc_Infantry x9\nstage\nobjective C\nwave Orc_Infantry x2\nwave Orc_Archer after=3\n");
+  assert(late.errors.size() == 1 && Has(late, "line 7:", "only add up to 2"));
+  // A key of a stage may come again in the next one, not twice in one.
+  const MissionDef twice = Parse("name A\nobjective B\nwave Orc_Infantry\nstage\nobjective C\nobjective D\ncount 2\n");
+  assert(twice.errors.size() == 1 && Has(twice, "line 6:", "already set on line 5"));
+  // Keys of the whole mission stay single.
+  const MissionDef name = Parse("name A\nobjective B\nwave Orc_Infantry\nstage\nname C\nobjective D\ncount 2\n");
+  assert(name.errors.size() == 1 && Has(name, "line 5:", "already set on line 1"));
+  // Five stages at most, nothing after the word, and none on a hosted mission.
+  std::string six = "name A\n";
+  for (int i = 0; i < 6; ++i) six += std::string(i ? "stage\n" : "") + "objective B\ncount 2\n";
+  const MissionDef many = Parse(six);
+  assert(many.Stages() == 5 && Has(many, "line 16:", "at most 5 stages"));
+  assert(OneError("stage two", "stands alone"));
+  const MissionDef hosted = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\nstage\nobjective C\ncount 2\n");
+  assert(hosted.errors.size() == 1 && Has(hosted, "line 4:", "hosted mission has no stages"));
+}
+
+void TestSurvive() {
+  // A stage can be a time to live through instead of kills.
+  const MissionDef def = Parse("name A\nobjective Hold out\nsurvive 90\nwave Orc_Infantry x5\n");
+  assert(def.errors.empty() && def.survive == 90 && def.Target() == 1);
+  assert(Parse("name A\nobjective Hold out\nsurvive 60\n").errors.empty());
+  assert(OneError("survive 0", "from 1 to 3600 seconds"));
+  assert(OneError("survive soon", "whole number"));
+  const MissionDef both = Parse("name A\nobjective B\nsurvive 60\ncount 5\n");
+  assert(both.errors.size() == 1 && Has(both, "line 4:", "not both"));
+  const MissionDef after = Parse("name A\nobjective B\nsurvive 60\nwave Orc_Infantry x5\nwave Orc_Archer after=2\n");
+  assert(after.errors.size() == 1 && Has(after, "line 5:", "nothing is counted"));
+}
+
+void TestWaveOptions() {
+  // at=: a fixed spot. name= and level=: which captain.
+  const MissionDef def = Parse("name A\nobjective B\nwave Orc_Infantry x3 at=18097,3863,-36219\n"
+                               "wave captain name=Ar-Benu level=20-35\nally captain LEVEL=40 after=1\nreinforce Warg_Tamed AT=1,2,3\n");
+  assert(def.errors.empty() && def.waves.size() == 4);
+  assert(def.waves[0].hasAt && def.waves[0].at[0] == 18097.0f && def.waves[0].at[1] == 3863.0f && def.waves[0].at[2] == -36219.0f);
+  assert(!def.waves[1].hasAt && def.waves[1].who == "Ar-Benu" && def.waves[1].minLevel == 20 && def.waves[1].maxLevel == 35);
+  assert(def.waves[2].minLevel == 40 && def.waves[2].maxLevel == 0 && def.waves[2].after == 1 && def.waves[3].hasAt);
+  assert(OneError("wave Orc_Infantry at=1,2", "three whole numbers"));
+  assert(OneError("wave Orc_Infantry at=1,2,x", "three whole numbers"));
+  assert(OneError("wave Orc_Infantry at=1,2,3 at=4,5,6", "'at=' twice"));
+  assert(OneError("wave Orc_Infantry at=99999999,2,3", "10000000"));
+  assert(OneError("wave Orc_Infantry name=Bob", "only for 'captain'"));
+  assert(OneError("wave Orc_Infantry level=5", "only for 'captain'"));
+  assert(OneError("wave captain name=", "'name=' has nothing"));
+  assert(OneError("wave captain level=0", "from 1 to 999"));
+  assert(OneError("wave captain level=30-20", "smaller first"));
+  assert(OneError("wave captain level=high", "level=20 or level=20-35"));
+}
+
+void TestProtect() {
+  // Someone at the player's side who has to live.
+  const MissionDef def = Parse("name A\nobjective B\nwave Orc_Infantry x3\nprotect Gondorian_Captain\nPROTECT Gondorian_Soldier x2 at=1,2,3\n");
+  assert(def.errors.empty() && def.waves.size() == 3 && def.Target() == 3);
+  assert(def.waves[1].protect && def.waves[1].ally && !def.waves[1].reinforce && def.waves[2].count == 2 && def.waves[2].hasAt);
+  assert(!def.waves[0].protect);
+  assert(OneError("protect", "'protect' has nothing after it"));
+  assert(OneError("protect Gondorian_Captain after=2", "no 'after='"));
+}
+
+void TestBonusAndUnlocks() {
+  const MissionDef def = Parse("name A\nobjective B\nwave Orc_Infantry x3\nbonus time 120 mirian 500\nrequires first-blood.mission\nonce\nauthor Some One\n");
+  assert(def.errors.empty() && def.bonusTime == 120 && def.bonusMirian == 500 && def.needs == "first-blood.mission" && def.once);
+  assert(def.author == "Some One");
+  const MissionDef plain = Parse("name A\nobjective B\nwave Orc_Infantry\n");
+  assert(plain.bonusTime == 0 && plain.needs.empty() && !plain.once && plain.author.empty() && plain.Key() == "test.mission");
+  MissionDef packed = plain;
+  packed.pack = "Siege";
+  assert(packed.Key() == "Siege/test.mission");
+  assert(OneError("bonus", "bonus time 120 mirian 500"));
+  assert(OneError("bonus time 120", "bonus time 120 mirian 500"));
+  assert(OneError("bonus kills 3 mirian 5", "bonus time 120 mirian 500"));
+  assert(OneError("bonus time 0 mirian 500", "from 1 to 3600"));
+  assert(OneError("bonus time 60 mirian 2000000", "from 1 to 1000000"));
+  assert(OneError("requires", "'requires' has nothing after it"));
+  assert(OneError("once more", "stands alone"));
+  const MissionDef twice = Parse("name A\nobjective B\nwave Orc_Infantry\nonce\nonce\n");
+  assert(twice.errors.size() == 1 && Has(twice, "line 5:", "already set"));
+}
+
+void TestSettings() {
+  const Settings none = ParseSettings("");
+  assert(none.reinforceKey == 0x7A && !none.allHosts && none.errors.empty()); // F11
+  const Settings set = ParseSettings("# my keys\r\nreinforce_key F6\nhosts all\n");
+  assert(set.reinforceKey == 0x75 && set.allHosts && set.errors.empty());
+  assert(ParseSettings("reinforce_key r").reinforceKey == 'R' && ParseSettings("reinforce_key 7").reinforceKey == '7');
+  assert(ParseSettings("reinforce_key none").reinforceKey == 0 && ParseSettings("REINFORCE_KEY f12").reinforceKey == 0x7B);
+  assert(!ParseSettings("hosts outposts").allHosts);
+  const Settings bad = ParseSettings("reinforce_key F13\nhosts some\nspeed 3\n");
+  assert(bad.reinforceKey == 0x7A && !bad.allHosts && bad.errors.size() == 3 && bad.errors[0].starts_with("line 1:"));
+}
+
+void TestProgress() {
+  const Progress none = ParseProgress("");
+  assert(none.empty());
+  const Progress read = ParseProgress("2 first-blood.mission\r\n1 Siege/the gate.mission\nbroken\n0 never.mission\n\n");
+  assert(read.size() == 2 && read.at("first-blood.mission") == 2 && read.at("Siege/the gate.mission") == 1);
+  assert(ParseProgress(FormatProgress(read)) == read);
+}
+
 void TestAfterMistakes() {
   // `after` counts on the waves above it.
   assert(Parse("name A\nobjective B\nwave Orc_Infantry x3\nwave Orc_Archer x2 after=3\n").errors.empty());
@@ -473,6 +589,13 @@ int main() {
   TestWaveMistakes();
   TestAllies();
   TestReinforce();
+  TestStages();
+  TestSurvive();
+  TestWaveOptions();
+  TestProtect();
+  TestBonusAndUnlocks();
+  TestSettings();
+  TestProgress();
   TestAfterMistakes();
   TestMarker();
   TestPlaceAndHost();

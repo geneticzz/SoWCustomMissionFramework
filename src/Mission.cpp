@@ -12,8 +12,10 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <deque>
 #include <regex>
+#include <string>
 #include <vector>
 
 namespace cmf::mission {
@@ -25,7 +27,16 @@ using namespace cmf::rec;
 // (completes, presented, new, available, ..., complete last, failed last).
 constexpr uintptr_t kTableOffset = 24, kEntrySize = 64, kEntryQuestOffset = 40, kEntrySavedOffset = 52;
 constexpr uintptr_t kQuestStateOffset = 296, kQuestPendingOffset = 300, kQuestRecordOffset = 600;
-constexpr uintptr_t kQuestObjectivesOffset = 392; // +8: first objective entry; its +28: progress
+// A quest's goals: +392 a vector (+8 begin, +16 end) of 64-byte entries: +0
+// the objective record, +28 progress, +30 what it counts to, +31 shown. The
+// game only counts on a goal that is shown, and the quest is complete when
+// every goal is.
+constexpr uintptr_t kQuestObjectivesOffset = 392, kGoalSize = 64, kGoalProgressOffset = 28, kGoalMaxOffset = 30;
+constexpr uint32_t kIncrementObjectiveRva = 0x4AEF04; // (quest, objective record): one more on a shown goal
+// Goal records the game does not use: the stages after the first are built on them.
+constexpr const char *kStageGoals[] = {"TestWorld_Obj", "TrapTest_Obj", "PS_TestBud1_Obj1", "PS_TestBud1_Obj2"};
+constexpr float kSpotReach = 30000.0f; // centimetres: a wave's own spot further off was written for another place
+constexpr float kSpotRing = 200.0f;    // centimetres: how far around its spot a wave of several stands
 constexpr uintptr_t kQuestTriggerOffset = 384, kObjectPositionOffset = 0xAC; // the quest's start trigger; where a world object stands
 // A quest's captains: +0x1C8 its job list (made when it has none), filled by
 // the game from the Nemesis event that offers the quest. A quest started on
@@ -61,7 +72,12 @@ struct Run {
   enum class Phase { Idle, Travel, Settle, Running } phase = Phase::Idle;
   bool hosted = false; // runs on a quest of the game, not on one of our own
   MissionDef def;
-  uintptr_t quest = 0, donor = 0, objective = 0;
+  uintptr_t quest = 0, donor = 0, objective = 0; // objective: the goal of the stage that runs
+  std::vector<uintptr_t> objectives;             // every stage's goal record
+  std::vector<int> targets;                      // and what it counts to
+  size_t stage = 0;
+  uint64_t stageSince = 0, endedAt = 0;
+  bool survived = false; // the stage's time to live through is over
   std::vector<Edit> edits;
   bool haveSaved = false;
   std::array<uint8_t, 11> saved{};
@@ -69,7 +85,7 @@ struct Run {
   bool started = false, active = false;
   uint64_t since = 0, stateSince = 0, activeSince = 0;
   bool cancelAsked = false;
-  const char *failed = nullptr; // why we asked the game to fail the quest
+  std::string failed; // why we asked the game to fail the quest
   world::Position origin{};
   std::vector<bool> waveDone;
   // One fighter still to place: an enemy entry or a captain, where, and
@@ -86,8 +102,12 @@ struct Run {
   std::vector<uintptr_t> captains;  // captains this mission called, so none is asked twice
   std::vector<uintptr_t> fighters;  // everyone placed, for the clean-up
   uintptr_t chief = 0;              // the captain given to a hosted quest
+  std::vector<std::pair<uintptr_t, std::string>> guarded; // who has to live, with their name
 } g_run;
-std::string g_last = "No mission has run yet.";
+std::string g_last = "No mission has run yet.", g_lastKey;
+bool g_lastWon = false;
+
+const MissionStage &Stage() { return g_run.def.Stage(g_run.stage); }
 int g_made = 0;
 
 const rec::Allocate kAllocate = [](size_t bytes) { return Keep(bytes); };
@@ -129,12 +149,34 @@ bool QuestCall(uint32_t address, uintptr_t quest) {
   } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool ShowObjective(uintptr_t quest, uintptr_t objective) {
+bool ShowObjective(uintptr_t quest, uintptr_t objective, bool visible) {
   __try {
-    Call<uintptr_t>(kDisplayObjectiveRva, quest, objective, char{1});
+    Call<uintptr_t>(kDisplayObjectiveRva, quest, objective, static_cast<char>(visible));
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+
+bool CountOne(uintptr_t quest, uintptr_t objective) {
+  __try {
+    Call<void>(kIncrementObjectiveRva, quest, objective);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The running quest's entry for a goal record, or 0.
+uintptr_t Goal(uintptr_t objective) {
+  uintptr_t begin = 0, end = 0;
+  if (!g_run.quest || !Read(g_run.quest + kQuestObjectivesOffset + 8, begin) ||
+      !Read(g_run.quest + kQuestObjectivesOffset + 16, end) || end < begin || end - begin > kGoalSize * 64)
+    return 0;
+  for (uintptr_t entry = begin; entry < end; entry += kGoalSize) {
+    uintptr_t record = 0;
+    if (Read(entry, record) && record == objective) return entry;
+  }
+  return 0;
+}
+
+std::string GoalKey(size_t stage);
 
 uintptr_t EntryOf(uintptr_t questRecord) {
   const uintptr_t manager = db::QuestManager();
@@ -202,9 +244,7 @@ std::string Rewrite() {
   const MissionDef &def = g_run.def;
   const bool own = !g_run.hosted;
   const uintptr_t type = db::Record("Quest/Types", kQuestType);
-  const uintptr_t rule = db::Record("Quest/AutoObjectives", def.rule.c_str());
   if (own && !type) return "the game has no quest type TribeFight";
-  if ((own || def.ownRule) && !rule) return "the game has no counting rule " + def.rule;
   std::vector<uint64_t> items;
   for (const std::string &name : def.rewardItems) {
     const uintptr_t item = db::Record("Inventory/Items", name.c_str());
@@ -213,17 +253,36 @@ std::string Rewrite() {
   }
   strings::Set(kNameKey, Widen(def.name));
   strings::Set(kDescKey, Widen(def.desc.empty() ? def.objective : def.desc));
-  strings::Set(kObjectiveKey, Widen(def.objective));
-  Record *objective = Own(g_run.objective);
   Record *donor = Own(g_run.donor);
-  if (objective == nullptr || donor == nullptr) return "the quest's records are not as expected";
-  bool ok = SetText(*objective, kNameProperty, kObjectiveKey);
-  // The game's goals pick their line from a list by who is to be killed
-  // ("Kill 30 hunters"), which would win over the name: ours is the one text.
-  if (FindDescriptor(*objective, NameHash("NamePicker")) != nullptr) Clear(*objective, NameHash("NamePicker"), kAllocate);
-  if (own || def.ownRule) ok = Set(*objective, NameHash("AutoObjective"), rule, kAllocate) && ok;
-  if (own || def.count > 0)
-    ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.target), kAllocate) && ok;
+  if (donor == nullptr) return "the quest's records are not as expected";
+  bool ok = true;
+  for (size_t i = 0; i < def.Stages(); ++i) {
+    const MissionStage &stage = def.Stage(i);
+    // A time to live through is counted by us, not by a rule of the game.
+    const bool setRule = own || stage.ownRule || stage.survive > 0;
+    const uintptr_t rule = stage.survive > 0 ? 0 : db::Record("Quest/AutoObjectives", stage.rule.c_str());
+    if (setRule && stage.survive == 0 && !rule) return "the game has no counting rule " + stage.rule;
+    Record *objective = Own(g_run.objectives[i]);
+    if (objective == nullptr) return "the quest's records are not as expected";
+    const std::string key = GoalKey(i);
+    strings::Set(key.c_str(), Widen(stage.objective));
+    ok = SetText(*objective, kNameProperty, key.c_str()) && ok;
+    // The game's goals pick their line from a list by who is to be killed
+    // ("Kill 30 hunters"), which would win over the name: ours is the one text.
+    if (FindDescriptor(*objective, NameHash("NamePicker")) != nullptr) Clear(*objective, NameHash("NamePicker"), kAllocate);
+    if (setRule)
+      ok = (rule ? Set(*objective, NameHash("AutoObjective"), rule, kAllocate)
+                 : Clear(*objective, NameHash("AutoObjective"), kAllocate)) && ok;
+    // A borrowed record may reset or fail by rules of its own.
+    for (const char *other : {"AutoObjectiveReset", "AutoObjectiveFail"})
+      if (i > 0 && FindDescriptor(*objective, NameHash(other)) != nullptr) Clear(*objective, NameHash(other), kAllocate);
+    if (own || stage.count > 0 || stage.survive > 0)
+      ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.targets[i]), kAllocate) && ok;
+  }
+  if (def.Stages() > 1) {
+    const std::vector<uint64_t> goals(g_run.objectives.begin(), g_run.objectives.end());
+    ok = SetList(*donor, NameHash("Objectives"), goals.data(), static_cast<uint16_t>(goals.size()), kAllocate) && ok;
+  }
   ok = SetText(*donor, kNameProperty, kNameKey) && ok;
   if (own || !def.desc.empty()) {
     for (const char *property : {"Description", "StartPointDescription", "ShortDescription"})
@@ -315,20 +374,51 @@ bool AssignJobs(uintptr_t quest, const uintptr_t *jobs, const uintptr_t *members
   } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-int Progress() {
-  uintptr_t first = 0;
-  uint8_t progress = 0;
-  return g_run.quest && Read(g_run.quest + kQuestObjectivesOffset + 8, first) && first && Read(first + 28, progress)
-             ? progress
-             : 0;
+std::string GoalKey(size_t stage) {
+  return stage == 0 ? std::string(kObjectiveKey) : kObjectiveKey + ("_" + std::to_string(stage + 1));
 }
 
-bool IsCaptain(const std::string &name) { return _stricmp(name.c_str(), "captain") == 0; }
+// How far the stage's goal has counted. A quest whose goal is not the record
+// we know (the game gave it another version of itself) answers with its first.
+int Progress() {
+  uintptr_t goal = Goal(g_run.objective);
+  uint8_t progress = 0;
+  if (!goal && g_run.quest) Read(g_run.quest + kQuestObjectivesOffset + 8, goal);
+  return goal && Read(goal + kGoalProgressOffset, progress) ? progress : 0;
+}
+
+// The quest read what its goals count to when it was made, which for a
+// hosted mission was before the file's count went into the record.
+void FixGoals() {
+  for (size_t i = 0; i < g_run.objectives.size(); ++i) {
+    const uintptr_t goal = Goal(g_run.objectives[i]);
+    uint8_t max = 0;
+    if (!goal || !Read(goal + kGoalMaxOffset, max)) {
+      Log("goal %zu of the mission is not among the quest's goals", i + 1);
+    } else if (max != g_run.targets[i]) {
+      Log("goal %zu counted to %d, set to %d: %s", i + 1, max, g_run.targets[i],
+          Write(goal + kGoalMaxOffset, static_cast<uint8_t>(g_run.targets[i])) ? "done" : "FAULT");
+    }
+  }
+}
+
+using mission_file::IsCaptain;
+
+// Whether a captain is one a wave asks for by name or level.
+bool Wanted(const MissionWave &wave, uintptr_t captain) {
+  const int level = world::CaptainLevel(captain);
+  if (wave.minLevel && (level < wave.minLevel || (wave.maxLevel && level > wave.maxLevel))) return false;
+  if (wave.who.empty()) return true;
+  std::wstring name = strings::Stock(world::CaptainNameId(captain)), who = Widen(wave.who);
+  for (wchar_t &c : name) c = static_cast<wchar_t>(std::towlower(c));
+  for (wchar_t &c : who) c = c == L'_' ? L' ' : static_cast<wchar_t>(std::towlower(c));
+  return name.find(who) != std::wstring::npos;
+}
 
 // Puts a wave's fighters into the queue: enemies on the ring around the
-// player, allies close to him.
+// player, allies close to him, a wave with a spot of its own there.
 void QueueWave(size_t index) {
-  const MissionWave &wave = g_run.def.waves[index];
+  const MissionWave &wave = Stage().waves[index];
   world::Position at{};
   if (!world::PlayerPosition(at)) return;
   const bool captain = IsCaptain(wave.enemy);
@@ -336,8 +426,18 @@ void QueueWave(size_t index) {
   std::vector<uintptr_t> free;
   if (captain)
     for (const uintptr_t member : world::Captains(wave.ally))
-      if (std::find(g_run.captains.begin(), g_run.captains.end(), member) == g_run.captains.end()) free.push_back(member);
-  const float radius = static_cast<float>(g_run.def.radius) * (wave.ally ? 0.4f : 1.0f);
+      if (std::find(g_run.captains.begin(), g_run.captains.end(), member) == g_run.captains.end() && Wanted(wave, member))
+        free.push_back(member);
+  float radius = static_cast<float>(g_run.def.radius) * (wave.ally ? 0.4f : 1.0f);
+  if (wave.hasAt) {
+    const float dx = wave.at[0] - at[0], dz = wave.at[2] - at[2];
+    if (dx * dx + dz * dz <= kSpotReach * kSpotReach) {
+      at = wave.at;
+      radius = wave.count > 1 ? kSpotRing : 0.0f;
+    } else {
+      Log("wave %zu: its spot is %.0f m away, so it comes to where you are", index + 1, std::sqrt(dx * dx + dz * dz) / 100.0f);
+    }
+  }
   int queued = 0;
   for (int i = 0; i < wave.count && (captain ? static_cast<size_t>(i) < free.size() : enemy != 0); ++i) {
     // Waves start at different points of the ring so they do not stack.
@@ -386,11 +486,12 @@ void PlaceQueued(uint64_t now) {
     if (npc) {
       g_run.fighters.push_back(npc);
       ++g_run.placed[wave];
+      if (Stage().waves[wave].protect) g_run.guarded.emplace_back(npc, Stage().waves[wave].enemy);
     }
     job = g_run.jobs.erase(job);
     if (std::none_of(g_run.jobs.begin(), g_run.jobs.end(), [&](const Run::Job &other) { return other.wave == wave; }))
       Log("wave %zu: %d of %d %s%s placed", wave + 1, g_run.placed[wave], g_run.wanted[wave],
-          g_run.def.waves[wave].ally ? "allied " : "", g_run.def.waves[wave].enemy.c_str());
+          Stage().waves[wave].ally ? "allied " : "", Stage().waves[wave].enemy.c_str());
   }
 }
 
@@ -398,11 +499,20 @@ void Finish(const char *why) {
   // A failed quest goes from PostActive straight to Cleanup, like one the
   // game ends when the player dies; only a completed one shows its state.
   const std::string result = g_run.outcome == kCompleted ? "Mission complete."
-                             : g_run.failed            ? std::string("Mission failed: ") + g_run.failed + "."
+                             : !g_run.failed.empty()   ? "Mission failed: " + g_run.failed + "."
                                                        : "Mission ended early.";
   Log("mission %s over: %s (%s)", g_run.def.file.c_str(), result.c_str(), why);
-  if (g_run.outcome == kCompleted && g_run.def.mirian > 0)
+  g_lastWon = g_run.outcome == kCompleted;
+  g_lastKey = g_run.def.Key();
+  if (g_lastWon && g_run.def.mirian > 0)
     Log("reward: %d Mirian %s", g_run.def.mirian, world::AddMirian(g_run.def.mirian) ? "paid" : "NOT paid");
+  if (const uint64_t took = (g_run.endedAt - g_run.activeSince) / 1000; g_lastWon && g_run.def.bonusTime > 0) {
+    if (took <= static_cast<uint64_t>(g_run.def.bonusTime))
+      Log("bonus: done in %llu s, %d Mirian %s", took, g_run.def.bonusMirian,
+          world::AddMirian(g_run.def.bonusMirian) ? "paid" : "NOT paid");
+    else
+      Log("no bonus: it took %llu s, the bonus was for %d s", took, g_run.def.bonusTime);
+  }
   int sent = 0;
   for (const uintptr_t npc : g_run.fighters)
     if (world::Alive(npc)) sent += world::Despawn(npc);
@@ -425,10 +535,16 @@ void Finish(const char *why) {
 } // namespace
 
 void Validate(MissionDef &def) {
-  for (const MissionWave &wave : def.waves)
-    if (!IsCaptain(wave.enemy) && !world::Enemy(wave.enemy.c_str()))
-      def.errors.push_back("the game has no enemy called " + wave.enemy);
-  if (!db::Record("Quest/AutoObjectives", def.rule.c_str())) def.errors.push_back("the game has no rule called " + def.rule);
+  for (size_t i = 0; i < def.Stages(); ++i) {
+    const MissionStage &stage = def.Stage(i);
+    for (const MissionWave &wave : stage.waves)
+      if (!IsCaptain(wave.enemy) && !world::Enemy(wave.enemy.c_str()))
+        def.errors.push_back("the game has no enemy called " + wave.enemy);
+    if (!db::Record("Quest/AutoObjectives", stage.rule.c_str()))
+      def.errors.push_back("the game has no rule called " + stage.rule);
+    if (i > 0 && !db::Record("Quest/Objectives", kStageGoals[i - 1]))
+      def.errors.push_back("this build of the game has no goal record for stage " + std::to_string(i + 1));
+  }
   for (const std::string &item : def.rewardItems)
     if (!db::Record("Inventory/Items", item.c_str())) def.errors.push_back("the game has no item called " + item);
   if (!(def.region.empty() && def.placeQuest.empty() && def.hostQuest.empty()) &&
@@ -478,10 +594,19 @@ std::string Begin() {
   g_run.objective =
       static_cast<uintptr_t>(Get(*reinterpret_cast<const Record *>(g_run.donor), NameHash("Objectives")).First());
   if (!g_run.objective || !strings::EnsureHook()) return "the quest has no objective, or the string table was not found";
-  // A hosted mission without a count keeps the game's own.
-  const uint64_t stock = Get(*reinterpret_cast<const Record *>(g_run.objective), NameHash("CompleteProgress")).First();
-  g_run.target = g_run.hosted && def.count == 0 ? static_cast<int>(stock) : def.Target();
-  if (g_run.target < 1) g_run.target = 1;
+  g_run.objectives = {g_run.objective};
+  for (size_t i = 1; i < def.Stages(); ++i) {
+    g_run.objectives.push_back(db::Record("Quest/Objectives", kStageGoals[i - 1]));
+    if (!g_run.objectives.back()) return "the game has no goal record for stage " + std::to_string(i + 1);
+  }
+  for (size_t i = 0; i < def.Stages(); ++i) {
+    const MissionStage &stage = def.Stage(i);
+    // A hosted mission without a count keeps the game's own.
+    const uint64_t stock = Get(*reinterpret_cast<const Record *>(g_run.objectives[i]), NameHash("CompleteProgress")).First();
+    const int target = g_run.hosted && stage.count == 0 && stage.survive == 0 ? static_cast<int>(stock) : stage.Target();
+    g_run.targets.push_back(std::clamp(target, 1, 255));
+  }
+  g_run.target = g_run.targets[0];
   if (std::string wrong = Rewrite(); !wrong.empty()) return wrong;
   if (g_run.chief) NameChief();
   if (const uintptr_t entry = EntryOf(g_run.donor)) g_run.haveSaved = Read(entry + kEntrySavedOffset, g_run.saved);
@@ -515,6 +640,9 @@ std::string Start(const MissionDef &def, bool travel) {
   if (g_run.phase != Run::Phase::Idle) return "a mission is already running";
   if (!Supported()) return "this build of the game is not supported (an address was not found)";
   if (!def.errors.empty()) return def.errors.front();
+  for (size_t i = 0; i < def.Stages(); ++i)
+    if (def.Stage(i).survive > 0 && !Rva(kIncrementObjectiveRva))
+      return "this build of the game is not supported for 'survive' (an address was not found)";
   if (!db::Ready() || !world::Player()) return "no save is loaded";
   if (ActiveQuest()) return "another quest is active";
   g_run = {};
@@ -579,11 +707,13 @@ void Tick() {
     Log("quest state %d", state);
     if (state > 2) g_run.started = true;
     if (state == kCompleted) g_run.outcome = state;
+    if (state != kActive && g_run.active && !g_run.endedAt) g_run.endedAt = now;
     if (state == kActive && !g_run.active) {
       g_run.active = true;
-      g_run.activeSince = now;
+      g_run.activeSince = g_run.stageSince = now;
+      FixGoals();
       // The game's own quest shows its objectives from its script.
-      if (!g_run.hosted) Log("objective shown: %s", ShowObjective(g_run.quest, g_run.objective) ? "done" : "FAULT");
+      if (!g_run.hosted) Log("objective shown: %s", ShowObjective(g_run.quest, g_run.objective, true) ? "done" : "FAULT");
     }
     if (state == kInactive && g_run.started) {
       Finish("the quest ran and is inactive again");
@@ -603,13 +733,45 @@ void Tick() {
     }
     return;
   }
+  // The stage's goal is reached and there is another: that one shows now,
+  // with its own waves. The last goal ends the quest by itself.
+  uint8_t counted = 0, max = 0;
+  if (const uintptr_t goal = Goal(g_run.objective);
+      goal && g_run.stage + 1 < g_run.def.Stages() && Read(goal + kGoalProgressOffset, counted) &&
+      Read(goal + kGoalMaxOffset, max) && max && counted >= max) {
+    const uintptr_t done = g_run.objective;
+    ++g_run.stage;
+    g_run.objective = g_run.objectives[g_run.stage];
+    g_run.target = g_run.targets[g_run.stage];
+    g_run.stageSince = now;
+    g_run.survived = false;
+    g_run.jobs.clear();
+    g_run.waveDone.assign(Stage().waves.size(), false);
+    g_run.wanted.assign(Stage().waves.size(), 0);
+    g_run.placed.assign(Stage().waves.size(), 0);
+    const bool shown = ShowObjective(g_run.quest, g_run.objective, true);
+    ShowObjective(g_run.quest, done, false);
+    Log("stage %zu of %zu: \"%s\", counts to %d: %s", g_run.stage + 1, g_run.def.Stages(), Stage().objective.c_str(),
+        g_run.target, shown ? "shown" : "FAULT");
+  }
   const int progress = Progress();
-  for (size_t i = 0; i < g_run.def.waves.size(); ++i)
-    if (!g_run.waveDone[i] && !g_run.def.waves[i].reinforce && progress >= g_run.def.waves[i].after) {
+  const std::vector<MissionWave> &waves = Stage().waves;
+  for (size_t i = 0; i < waves.size(); ++i)
+    if (!g_run.waveDone[i] && !waves[i].reinforce && progress >= waves[i].after) {
       g_run.waveDone[i] = true;
       QueueWave(i);
     }
   PlaceQueued(now);
+  if (Stage().survive > 0 && !g_run.survived && now - g_run.stageSince >= static_cast<uint64_t>(Stage().survive) * 1000) {
+    g_run.survived = true;
+    Log("%d s lived through: the goal is counted: %s", Stage().survive,
+        CountOne(g_run.quest, g_run.objective) ? "done" : "FAULT");
+  }
+  for (const auto &[npc, name] : g_run.guarded)
+    if (g_run.failed.empty() && !world::Alive(npc)) {
+      g_run.failed = name + " did not live";
+      Log("%s: failing the quest: %s", g_run.failed.c_str(), QuestCall(kFailQuestRva, g_run.quest) ? "asked" : "FAULT");
+    }
   const MissionDef &def = g_run.def;
   world::Position at{};
   const bool timeUp = def.timeLimit > 0 && now - g_run.activeSince > static_cast<uint64_t>(def.timeLimit) * 1000;
@@ -618,16 +780,16 @@ void Tick() {
     const float dx = at[0] - g_run.origin[0], dz = at[2] - g_run.origin[2];
     left = dx * dx + dz * dz > static_cast<float>(def.leaveDistance) * static_cast<float>(def.leaveDistance);
   }
-  if ((timeUp || left) && !g_run.failed) {
+  if ((timeUp || left) && g_run.failed.empty()) {
     g_run.failed = timeUp ? "time ran out" : "you left the area";
-    Log("%s: failing the quest: %s", g_run.failed, QuestCall(kFailQuestRva, g_run.quest) ? "asked" : "FAULT");
+    Log("%s: failing the quest: %s", g_run.failed.c_str(), QuestCall(kFailQuestRva, g_run.quest) ? "asked" : "FAULT");
   }
 }
 
 bool Running() { return g_run.phase != Run::Phase::Idle; }
 
 void Fail() {
-  if (g_run.phase != Run::Phase::Running || g_run.state != kActive || g_run.failed) return;
+  if (g_run.phase != Run::Phase::Running || g_run.state != kActive || !g_run.failed.empty()) return;
   g_run.failed = "abandoned";
   Log("abandon asked: %s", QuestCall(kFailQuestRva, g_run.quest) ? "done" : "FAULT");
 }
@@ -635,14 +797,18 @@ void Fail() {
 namespace {
 int ReinforcementsLeft() {
   int left = 0;
-  for (size_t i = 0; i < g_run.def.waves.size(); ++i) left += g_run.def.waves[i].reinforce && !g_run.waveDone[i];
+  for (size_t i = 0; i < Stage().waves.size() && i < g_run.waveDone.size(); ++i)
+    left += Stage().waves[i].reinforce && !g_run.waveDone[i];
+  // Before a mission is under way: what its first stage holds.
+  if (g_run.waveDone.empty())
+    for (const MissionWave &wave : Stage().waves) left += wave.reinforce;
   return left;
 }
 } // namespace
 
 std::string Reinforce() {
   if (g_run.phase != Run::Phase::Running || g_run.state != kActive) return "no mission is under way";
-  const std::vector<MissionWave> &waves = g_run.def.waves;
+  const std::vector<MissionWave> &waves = Stage().waves;
   for (size_t i = 0; i < waves.size(); ++i)
     if (waves[i].reinforce && !g_run.waveDone[i]) {
       g_run.waveDone[i] = true;
@@ -662,6 +828,8 @@ Status Current() {
   status.target = g_run.target;
   status.name = g_run.def.file;
   status.last = g_last;
+  status.lastWon = g_lastWon;
+  status.lastKey = g_lastKey;
   return status;
 }
 

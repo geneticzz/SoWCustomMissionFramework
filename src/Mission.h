@@ -17,6 +17,8 @@ struct Status {
   std::string name;          // the running mission's file
   std::string last;          // how the last mission ended, in words
   int reinforcements = 0;    // groups the player can still call
+  bool lastWon = false;      // the last mission that ended was completed
+  std::string lastKey;       // and which it was (MissionDef::Key)
 };
 
 // Adds an error to `def` for every enemy, rule or reward item the game does

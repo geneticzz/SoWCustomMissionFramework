@@ -348,6 +348,11 @@ uint32_t CaptainNameId(uintptr_t captain) {
   return captain && Read(captain + 0x170, id) ? id : 0;
 }
 
+int CaptainLevel(uintptr_t captain) {
+  uint32_t level = 0; // kept from 0
+  return captain && Read(captain + kMemberLevelOffset, level) && level < 1000 ? static_cast<int>(level) + 1 : 0;
+}
+
 int RaiseAiLimit() {
   uintptr_t manager = 0, pool = 0;
   int32_t limit = 0;

@@ -1,6 +1,7 @@
 // The framework's entry point: reads the mission files, keeps the pause
 // menu's "Custom Missions" screen and the world markers in step with them and
 // starts what the player picks.
+#include "Files.h"
 #include "Game.h"
 #include "GameDb.h"
 #include "GameThread.h"
@@ -29,12 +30,19 @@ constexpr uint64_t kScanMs = 2000, kCommandMs = 500, kMenuStepMs = 300;
 constexpr uint64_t kSettleMs = 8000;
 // The pause menu writes its entries in capitals.
 constexpr const wchar_t *kMenuEntry = L"CUSTOM MISSIONS", *kMenuTitle = L"Custom Missions";
-constexpr int kReinforceKey = VK_F11; // calls the running mission's next reinforcements
+// What a menu item does: a mission's place in g_missions, or one of these.
+// kActHost - n is the Hosts tab's item n.
+enum : int { kActNone = -1, kActReinforce = -2, kActAbandon = -3, kActLog = -4, kActHost = -1000 };
 
-std::vector<MissionDef> g_missions;
+std::vector<MissionDef> g_missions; // those of the Missions folder itself first, then pack by pack
 std::wstring g_stamp;   // the mission folder as last read: names and write times
+Settings g_settings;
+std::wstring g_settingsStamp = L"unread";
+Progress g_progress;    // how often each mission was finished
+bool g_progressRead = false;
 bool g_menuStale = true;
-int g_picked = -1;      // the menu item to act on once the menus are closed
+std::vector<int> g_menuActs; // what each item of the menu does, counted through all tabs
+int g_picked = kActNone;     // what to do once the menus are closed
 bool g_pickedFromMenu = false;
 bool g_wasRunning = false, g_keyHeld = false;
 std::string g_notice;   // why the last pick did not start
@@ -43,7 +51,6 @@ std::string g_notice;   // why the last pick did not start
 std::vector<std::string> g_hosts;
 std::string g_host;
 uintptr_t g_hostRegion = 0;
-size_t g_hostBase = 0; // the first item of the Hosts tab, counted through all tabs
 uintptr_t g_player = 0;
 uint64_t g_playerSince = 0, g_nextScan = 0, g_nextCommand = 0, g_nextMenuStep = 0;
 
@@ -54,28 +61,81 @@ std::string ReadFile(const fs::path &path) {
   return text.str();
 }
 
-// Reads the folder again when a file was added, removed or saved.
+// SoWCustomMissionFramework.ini and .progress.txt next to the DLL.
+void ReadSettings() {
+  const fs::path path = Folder() + L"SoWCustomMissionFramework.ini";
+  std::error_code error;
+  const std::wstring stamp = fs::exists(path, error) ? std::to_wstring(fs::last_write_time(path, error).time_since_epoch().count())
+                                                     : std::wstring();
+  if (stamp != g_settingsStamp) {
+    g_settingsStamp = stamp;
+    g_settings = ParseSettings(stamp.empty() ? std::string() : ReadFile(path));
+    for (const std::string &wrong : g_settings.errors) Log("SoWCustomMissionFramework.ini: %s", wrong.c_str());
+    if (!stamp.empty()) Log("settings read: reinforcements on key %d, the Hosts tab lists %s", g_settings.reinforceKey,
+                            g_settings.allHosts ? "every kind of mission" : "outposts and forts");
+    g_menuStale = true;
+  }
+  if (!g_progressRead) {
+    g_progressRead = true;
+    g_progress = ParseProgress(ReadFile(Folder() + L"SoWCustomMissionFramework.progress.txt"));
+  }
+}
+
+void SaveProgress() {
+  std::ofstream(fs::path(Folder() + L"SoWCustomMissionFramework.progress.txt"), std::ios::binary) << FormatProgress(g_progress);
+}
+
+// The mission a `requires` line means: of that file name, in the same pack first.
+const MissionDef *Needed(const MissionDef &def) {
+  const MissionDef *found = nullptr;
+  for (const MissionDef &other : g_missions)
+    if (_stricmp(other.file.c_str(), def.needs.c_str()) == 0 && (found == nullptr || other.pack == def.pack)) found = &other;
+  return found;
+}
+
+bool Locked(const MissionDef &def) {
+  const MissionDef *needed = def.needs.empty() ? nullptr : Needed(def);
+  return needed != nullptr && g_progress.count(needed->Key()) == 0;
+}
+
+// Reads the folder again when a file was added, removed or saved: the
+// missions in it, and those of each folder in it (a pack).
 void Scan() {
-  std::vector<fs::path> files;
+  std::vector<std::pair<std::wstring, fs::path>> files; // pack, file
   std::wstring stamp;
   std::error_code error;
-  for (const fs::directory_entry &entry : fs::directory_iterator(Folder() + L"Missions", error))
-    if (entry.path().extension() == L".mission") files.push_back(entry.path());
+  for (const fs::directory_entry &entry : fs::directory_iterator(Folder() + L"Missions", error)) {
+    if (entry.path().extension() == L".mission") files.emplace_back(L"", entry.path());
+    if (!entry.is_directory(error)) continue;
+    for (const fs::directory_entry &inner : fs::directory_iterator(entry.path(), error))
+      if (inner.path().extension() == L".mission") files.emplace_back(entry.path().filename().wstring(), inner.path());
+  }
   std::sort(files.begin(), files.end());
-  for (const fs::path &file : files)
-    stamp += file.filename().wstring() + L'|' + std::to_wstring(fs::last_write_time(file, error).time_since_epoch().count()) + L'\n';
+  for (const auto &[pack, file] : files)
+    stamp += pack + L'/' + file.filename().wstring() + L'|' +
+             std::to_wstring(fs::last_write_time(file, error).time_since_epoch().count()) + L'\n';
   if (stamp == g_stamp) return;
   g_stamp = stamp;
   markers::Reset();
   g_missions.clear();
-  for (const fs::path &file : files) {
+  for (const auto &[pack, file] : files) {
     MissionDef def = ParseMission(ReadFile(file), Narrow(file.filename().wstring()));
+    def.pack = Narrow(pack);
     mission::Validate(def);
-    for (const std::string &wrong : def.errors) Log("%s: %s", def.file.c_str(), wrong.c_str());
     g_missions.push_back(std::move(def));
+  }
+  for (MissionDef &def : g_missions) {
+    if (!def.needs.empty() && Needed(def) == nullptr)
+      def.errors.push_back("it requires " + def.needs + ", and no mission file has that name");
+    for (const std::string &wrong : def.errors) Log("%s: %s", def.Key().c_str(), wrong.c_str());
   }
   Log("%zu mission file(s) read from the Missions folder", g_missions.size());
   g_menuStale = true;
+}
+
+std::string KeyName(int key) {
+  if (key >= VK_F1 && key <= VK_F12) return "F" + std::to_string(key - VK_F1 + 1);
+  return key ? std::string(1, static_cast<char>(key)) : std::string();
 }
 
 // DE_SC_OP1_KillSpearmen reads "Outpost 1: Kill Spearmen".
@@ -99,10 +159,16 @@ std::wstring HostLabel(const std::string &name) {
   return Widen(place + words);
 }
 
-// The mission as it is started: with the host picked in the menu, when one is.
-MissionDef WithHost(const MissionDef &def) {
+// The mission as it is started: with the host picked in the menu, when one
+// is, and without rewards that were given already.
+MissionDef AsStarted(const MissionDef &def) {
   MissionDef out = def;
-  if (g_host.empty()) return out;
+  if (def.once && g_progress.count(def.Key())) {
+    out.mirian = out.bonusMirian = 0;
+    out.rewardItems.clear();
+  }
+  // The game's mission has goals of its own, so one with stages stays as written.
+  if (g_host.empty() || def.Stages() > 1) return out;
   if (def.hostQuest.empty()) {
     // Written to stand alone: it keeps its own rule and count on the host.
     out.ownRule = true;
@@ -119,10 +185,12 @@ MissionDef WithHost(const MissionDef &def) {
 void PublishMenu(bool textsOnly) {
   if (!textsOnly) {
     g_hostRegion = world::RegionRecord();
-    g_hosts = mission::Hosts(false);
+    g_hosts = mission::Hosts(g_settings.allHosts);
     if (std::find(g_hosts.begin(), g_hosts.end(), g_host) == g_hosts.end()) g_host.clear();
   }
-  std::vector<menu::Item> items, hosts;
+  std::vector<menu::Tab> tabs(1, menu::Tab{L"Missions", {}});
+  std::vector<std::vector<int>> acts(1); // per tab
+  std::vector<menu::Item> hosts;
   hosts.push_back({g_host.empty() ? L"> As the mission file says" : L"As the mission file says",
                    L"Every mission runs where its file puts it. Pick one of the game's missions below to run your "
                    L"missions there instead: you are taken to it, it brings its own enemies and its chief."});
@@ -130,29 +198,59 @@ void PublishMenu(bool textsOnly) {
     hosts.push_back({(host == g_host ? L"> " : L"") + HostLabel(host),
                      Widen("Missions you start from now on run on the game's " + host +
                            ". It stays picked until you leave the region or pick another.")});
-  for (const MissionDef &def : g_missions) {
-    std::string help = def.errors.empty() ? (def.desc.empty() ? def.objective : def.desc)
-                                          : "This mission cannot start: " + def.errors.front();
-    if (def.errors.empty() && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian.";
-    if (def.errors.empty() && !def.region.empty()) help += " Its marker is in " + def.region + ".";
-    if (def.errors.empty() && !def.placeQuest.empty()) help += " It starts where the game's " + def.placeQuest + " does.";
-    if (def.errors.empty() && !g_host.empty())
+  for (size_t i = 0; i < g_missions.size(); ++i) {
+    const MissionDef &def = g_missions[i];
+    const bool good = def.errors.empty(), locked = good && Locked(def);
+    std::string help = !good    ? "This mission cannot start: " + def.errors.front()
+                       : locked ? "Locked: finish " + (Needed(def)->name.empty() ? def.needs : Needed(def)->name) + " first. "
+                                : std::string();
+    if (good) help += def.desc.empty() ? def.objective : def.desc;
+    if (good && def.Stages() > 1) help += " " + std::to_string(def.Stages()) + " stages.";
+    if (good && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian" + (def.once ? ", the first time." : ".");
+    if (good && def.bonusTime > 0)
+      help += " Done within " + std::to_string(def.bonusTime) + " seconds: " + std::to_string(def.bonusMirian) + " more.";
+    if (good && !def.region.empty()) help += " Its marker is in " + def.region + ".";
+    if (good && !def.placeQuest.empty()) help += " It starts where the game's " + def.placeQuest + " does.";
+    if (good && !g_host.empty() && def.Stages() == 1)
       help += " It runs on the game's " + g_host + ", picked in the Hosts tab.";
-    else if (def.errors.empty() && !def.hostQuest.empty())
+    else if (good && !def.hostQuest.empty())
       help += " It runs on the game's " + def.hostQuest + ".";
-    items.push_back({Widen(def.name.empty() ? def.file : def.name), Widen(help)});
+    if (const auto done = g_progress.find(def.Key()); done != g_progress.end())
+      help += " Finished " + std::to_string(done->second) + (done->second == 1 ? " time." : " times.");
+    if (!def.author.empty()) help += " By " + def.author + ".";
+    // A pack has its own tab, named like its folder.
+    size_t tab = 0;
+    if (!def.pack.empty()) {
+      const std::wstring title = Widen(def.pack);
+      tab = static_cast<size_t>(std::find_if(tabs.begin() + 1, tabs.end(), [&](const menu::Tab &t) { return t.title == title; }) - tabs.begin());
+      if (tab == tabs.size()) {
+        tabs.push_back({title, {}});
+        acts.emplace_back();
+      }
+    }
+    tabs[tab].items.push_back({(locked ? L"[Locked] " : L"") + Widen(def.name.empty() ? def.file : def.name), Widen(help)});
+    acts[tab].push_back(static_cast<int>(i));
   }
-  items.push_back({L"Call reinforcements",
-                   Widen("Brings the next group of the running mission's reinforcements to your side. F11 does the same while "
-                         "you play. Groups left to call: " + std::to_string(mission::Current().reinforcements) + ".")});
-  items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
-  items.push_back({L"Log my position", L"For mission authors: writes the line that puts a mission's marker where you stand into "
-                                       L"SoWCustomMissionFramework.log."});
-  g_hostBase = items.size();
+  const std::string key = KeyName(g_settings.reinforceKey);
+  tabs[0].items.push_back({L"Call reinforcements",
+                           Widen("Brings the next group of the running mission's reinforcements to your side." +
+                                 (key.empty() ? std::string() : " " + key + " does the same while you play.") +
+                                 " Groups left to call: " + std::to_string(mission::Current().reinforcements) + ".")});
+  tabs[0].items.push_back({L"Abandon mission", Widen("Fails the mission that is running. " + g_notice + " Last result: " + mission::Current().last)});
+  tabs[0].items.push_back({L"Log my position", L"For mission authors: writes the line that puts a mission's marker where you stand into "
+                                               L"SoWCustomMissionFramework.log."});
+  acts[0].insert(acts[0].end(), {kActReinforce, kActAbandon, kActLog});
+  tabs.push_back({L"Hosts", hosts});
+  acts.emplace_back();
+  for (size_t i = 0; i < hosts.size(); ++i) acts.back().push_back(kActHost - static_cast<int>(i));
   // A publish that failed has logged why; it is not tried again until the
   // mission list or the last result changes. One that only waits for the menu
   // to close is.
-  const bool done = menu::Publish(kMenuEntry, kMenuTitle, {{L"Missions", items}, {L"Hosts", hosts}}, textsOnly);
+  const bool done = menu::Publish(kMenuEntry, kMenuTitle, tabs, textsOnly);
+  if (done) {
+    g_menuActs.clear();
+    for (const std::vector<int> &tab : acts) g_menuActs.insert(g_menuActs.end(), tab.begin(), tab.end());
+  }
   g_menuStale = textsOnly && !done;
 }
 
@@ -164,7 +262,7 @@ void PickHost(size_t item) {
 }
 
 void StartMission(const MissionDef &def, bool travel) {
-  const std::string wrong = mission::Start(WithHost(def), travel);
+  const std::string wrong = Locked(def) ? "it is locked until " + def.needs + " is finished" : mission::Start(AsStarted(def), travel);
   g_notice = wrong.empty() ? std::string() : def.file + " did not start: " + wrong + ".";
   Log("start %s: %s", def.file.c_str(), wrong.empty() ? "started" : wrong.c_str());
   g_menuStale = true;
@@ -190,14 +288,14 @@ bool KeyDown(int key) {
 
 // A pick from the menu (the player is taken to the mission's spot), or a
 // marker the player walked into.
-void Act(size_t item, bool fromMenu) {
-  if (item < g_missions.size())
-    StartMission(g_missions[item], fromMenu);
-  else if (item == g_missions.size())
+void Act(int act, bool fromMenu) {
+  if (act >= 0 && static_cast<size_t>(act) < g_missions.size())
+    StartMission(g_missions[static_cast<size_t>(act)], fromMenu);
+  else if (act == kActReinforce)
     Reinforce();
-  else if (item == g_missions.size() + 1)
+  else if (act == kActAbandon)
     mission::Fail();
-  else
+  else if (act == kActLog)
     LogPosition();
 }
 
@@ -215,7 +313,8 @@ void Commands() {
     const std::string verb = line.substr(0, space), rest = space == std::string::npos ? "" : line.substr(space + 1);
     Log("command: %s", line.c_str());
     if (verb == "start") {
-      const auto def = std::find_if(g_missions.begin(), g_missions.end(), [&](const MissionDef &m) { return m.file == rest; });
+      const auto def = std::find_if(g_missions.begin(), g_missions.end(),
+                                    [&](const MissionDef &m) { return m.file == rest || m.Key() == rest; });
       if (def != g_missions.end())
         StartMission(*def, true);
       else
@@ -261,35 +360,42 @@ void OnGameThread() {
 
   mission::Tick();
   const bool running = mission::Running();
-  if (g_wasRunning && !running) g_menuStale = true; // the last result changed
+  if (g_wasRunning && !running) {
+    g_menuStale = true; // the last result changed
+    if (const mission::Status ended = mission::Current(); ended.lastWon) {
+      ++g_progress[ended.lastKey];
+      SaveProgress();
+    }
+  }
   g_wasRunning = running;
 
-  const bool key = KeyDown(kReinforceKey);
+  const bool key = g_settings.reinforceKey != 0 && KeyDown(g_settings.reinforceKey);
   if (key && !g_keyHeld && running && menu::Depth() == 0) Reinforce();
   g_keyHeld = key;
 
-  if (const int clicked = menu::ConsumeClicked(); clicked >= 0) {
-    if (static_cast<size_t>(clicked) >= g_hostBase) {
-      PickHost(static_cast<size_t>(clicked) - g_hostBase);
+  if (const int clicked = menu::ConsumeClicked(); clicked >= 0 && static_cast<size_t>(clicked) < g_menuActs.size()) {
+    const int act = g_menuActs[static_cast<size_t>(clicked)];
+    if (act <= kActHost) {
+      PickHost(static_cast<size_t>(kActHost - act));
     } else {
-      g_picked = clicked;
+      g_picked = act;
       g_pickedFromMenu = true;
     }
   }
   const int reached = markers::Tick(g_missions, player && !running);
-  if (reached >= 0 && g_picked < 0 && inWorld && menu::Depth() == 0) {
+  if (reached >= 0 && g_picked == kActNone && inWorld && menu::Depth() == 0) {
     g_picked = reached;
     g_pickedFromMenu = false;
   }
-  if (g_picked >= 0) {
+  if (g_picked != kActNone) {
     if (now < g_nextMenuStep) return; // the menu animates between layers
     if (menu::Depth() > 0) {
       menu::PopLayer();
       g_nextMenuStep = now + kMenuStepMs;
       return;
     }
-    Act(static_cast<size_t>(g_picked), g_pickedFromMenu);
-    g_picked = -1;
+    Act(g_picked, g_pickedFromMenu);
+    g_picked = kActNone;
   }
   if (now >= g_nextCommand) {
     g_nextCommand = now + kCommandMs;
@@ -298,6 +404,7 @@ void OnGameThread() {
   if (now >= g_nextScan) {
     g_nextScan = now + kScanMs;
     if (const int was = world::RaiseAiLimit()) Log("the game's limit of %d characters in the world is now 255", was);
+    ReadSettings();
     if (!mission::Running()) Scan();
     if (world::RegionRecord() != g_hostRegion) g_menuStale = true; // another region has other hosts
     if (inWorld && g_menuStale) PublishMenu(menu::Depth() > 0);

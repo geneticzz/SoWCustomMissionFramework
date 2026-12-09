@@ -33,6 +33,8 @@ std::vector<uintptr_t> Captains(bool followers);
 int SpawnCaptain(uintptr_t captain, const Position &at, uintptr_t &npc);
 // The text id of a captain's name, for the game's string table.
 uint32_t CaptainNameId(uintptr_t captain);
+// A captain's level as the game shows it.
+int CaptainLevel(uintptr_t captain);
 // False for a dead or removed NPC, and for a bad pointer.
 bool Alive(uintptr_t npc);
 // Asks the game to take the NPC away once the player does not see it.
