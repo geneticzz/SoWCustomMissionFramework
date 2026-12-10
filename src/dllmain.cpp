@@ -167,8 +167,7 @@ MissionDef AsStarted(const MissionDef &def) {
     out.mirian = out.bonusMirian = 0;
     out.rewardItems.clear();
   }
-  // The game's mission has goals of its own, so one with stages stays as written.
-  if (g_host.empty() || def.Stages() > 1) return out;
+  if (g_host.empty()) return out;
   if (def.hostQuest.empty()) {
     // Written to stand alone: it keeps its own rule and count on the host.
     out.ownRule = true;
@@ -212,7 +211,7 @@ void PublishMenu(bool textsOnly) {
       help += " Done within " + std::to_string(def.bonusTime) + " seconds: " + std::to_string(def.bonusMirian) + " more.";
     if (good && !def.region.empty()) help += " Its marker is in " + def.region + ".";
     if (good && !def.placeQuest.empty()) help += " It starts where the game's " + def.placeQuest + " does.";
-    if (good && !g_host.empty() && def.Stages() == 1)
+    if (good && !g_host.empty())
       help += " It runs on the game's " + g_host + ", picked in the Hosts tab.";
     else if (good && !def.hostQuest.empty())
       help += " It runs on the game's " + def.hostQuest + ".";

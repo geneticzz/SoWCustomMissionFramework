@@ -45,7 +45,7 @@ wave       Orc_Infantry x3            # names: docs/enemies.md
 # ---- where it happens: one of the three -------------------------------
 # marker     desert 18097 3863 36219  # a beam in the world to walk into
 # place      DE_Execution_00          # the beam stands where that mission of the game starts
-# host       DE_SC_OP1_KillSpearmen   # runs on that mission of the game (docs/hosts.md); no stages then
+# host       DE_SC_OP1_KillSpearmen   # runs on that mission of the game (docs/hosts.md)
 # icon       QuestSide_Blade          # the look of the beam and of the ending screen (docs/icons.md)
 
 # ---- packs --------------------------------------------------------------

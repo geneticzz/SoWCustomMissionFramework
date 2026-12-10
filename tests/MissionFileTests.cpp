@@ -332,14 +332,17 @@ void TestStages() {
   // Keys of the whole mission stay single.
   const MissionDef name = Parse("name A\nobjective B\nwave Orc_Infantry\nstage\nname C\nobjective D\ncount 2\n");
   assert(name.errors.size() == 1 && Has(name, "line 5:", "already set on line 1"));
-  // Five stages at most, nothing after the word, and none on a hosted mission.
+  // Five stages at most, and nothing after the word.
   std::string six = "name A\n";
   for (int i = 0; i < 6; ++i) six += std::string(i ? "stage\n" : "") + "objective B\ncount 2\n";
   const MissionDef many = Parse(six);
   assert(many.Stages() == 5 && Has(many, "line 16:", "at most 5 stages"));
   assert(OneError("stage two", "stands alone"));
+  // A hosted mission has stages too: the first is the game's own goal, which may keep its count.
   const MissionDef hosted = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\nstage\nobjective C\ncount 2\n");
-  assert(hosted.errors.size() == 1 && Has(hosted, "line 4:", "hosted mission has no stages"));
+  assert(hosted.errors.empty() && hosted.Stages() == 2 && hosted.Target() == 0 && hosted.Stage(1).Target() == 2);
+  const MissionDef empty = Parse("name A\nobjective B\nhost DE_SC_OP1_KillSpearmen\nstage\nobjective C\n");
+  assert(empty.errors.size() == 1 && Has(empty, "line 4:", "stage 2 has nothing to count"));
 }
 
 void TestSurvive() {

@@ -222,6 +222,8 @@ void NameChief() {
   const std::wstring name = strings::Stock(world::CaptainNameId(g_run.chief));
   const Values objectives = Get(*reinterpret_cast<const Record *>(g_run.donor), NameHash("Objectives"));
   for (int i = 1; i < objectives.count; ++i) {
+    // The goals of the mission's own later stages are in that list too.
+    if (std::find(g_run.objectives.begin(), g_run.objectives.end(), objectives[i]) != g_run.objectives.end()) continue;
     const std::vector<const char *> keys = Texts(*reinterpret_cast<const Record *>(objectives[i]), kNameProperty);
     if (keys.empty()) continue;
     const std::wstring line = strings::Stock(NameHash(keys[0]));
@@ -258,8 +260,11 @@ std::string Rewrite() {
   bool ok = true;
   for (size_t i = 0; i < def.Stages(); ++i) {
     const MissionStage &stage = def.Stage(i);
+    // On a host the first stage is the game's own goal and keeps what the
+    // file does not set. A later stage's goal is ours there too.
+    const bool ours = own || i > 0;
     // A time to live through is counted by us, not by a rule of the game.
-    const bool setRule = own || stage.ownRule || stage.survive > 0;
+    const bool setRule = ours || stage.ownRule || stage.survive > 0;
     const uintptr_t rule = stage.survive > 0 ? 0 : db::Record("Quest/AutoObjectives", stage.rule.c_str());
     if (setRule && stage.survive == 0 && !rule) return "the game has no counting rule " + stage.rule;
     Record *objective = Own(g_run.objectives[i]);
@@ -276,7 +281,7 @@ std::string Rewrite() {
     // A borrowed record may reset or fail by rules of its own.
     for (const char *other : {"AutoObjectiveReset", "AutoObjectiveFail"})
       if (i > 0 && FindDescriptor(*objective, NameHash(other)) != nullptr) Clear(*objective, NameHash(other), kAllocate);
-    if (own || stage.count > 0 || stage.survive > 0)
+    if (ours || stage.count > 0 || stage.survive > 0)
       ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.targets[i]), kAllocate) && ok;
     // The game shows every goal from the start and counts on all of them: a
     // later stage starts hidden and does not count until it is shown.
@@ -290,7 +295,11 @@ std::string Rewrite() {
     if (FindDescriptor(*donor, NameHash("NavMarkerTypeQuest")) != nullptr)
       ok = Set(*donor, NameHash("NavMarkerTypeQuest"), icon, kAllocate) && ok;
   if (def.Stages() > 1) {
-    const std::vector<uint64_t> goals(g_run.objectives.begin(), g_run.objectives.end());
+    // Our own quest has the stages' goals and no others. The game's quest
+    // keeps its own (the chief's among them) and gets the later stages' on top.
+    std::vector<uint64_t> goals;
+    if (const Values stock = Get(*donor, NameHash("Objectives")); !own) goals.assign(stock.data, stock.data + stock.count);
+    goals.insert(goals.end(), g_run.objectives.begin() + (own ? 0 : 1), g_run.objectives.end());
     ok = SetList(*donor, NameHash("Objectives"), goals.data(), static_cast<uint16_t>(goals.size()), kAllocate) && ok;
   }
   ok = SetText(*donor, kNameProperty, kNameKey) && ok;
@@ -404,7 +413,8 @@ void FixGoals() {
     const uintptr_t goal = Goal(g_run.objectives[i]);
     uint8_t max = 0;
     if (!goal || !Read(goal + kGoalMaxOffset, max)) {
-      Log("goal %zu of the mission is not among the quest's goals", i + 1);
+      Log("goal %zu of the mission is not among the quest's goals%s", i + 1,
+          g_run.hosted && i > 0 ? ": the game's mission did not take the stages, only the first one runs" : "");
     } else if (max != g_run.targets[i]) {
       Log("goal %zu counted to %d, set to %d: %s", i + 1, max, g_run.targets[i],
           Write(goal + kGoalMaxOffset, static_cast<uint8_t>(g_run.targets[i])) ? "done" : "FAULT");
@@ -635,7 +645,8 @@ std::string Begin() {
     const MissionStage &stage = def.Stage(i);
     // A hosted mission without a count keeps the game's own.
     const uint64_t stock = Get(*reinterpret_cast<const Record *>(g_run.objectives[i]), NameHash("CompleteProgress")).First();
-    const int target = g_run.hosted && stage.count == 0 && stage.survive == 0 ? static_cast<int>(stock) : stage.Target();
+    const int target =
+        g_run.hosted && i == 0 && stage.count == 0 && stage.survive == 0 ? static_cast<int>(stock) : stage.Target();
     g_run.targets.push_back(std::clamp(target, 1, 255));
   }
   g_run.target = g_run.targets[0];
@@ -788,7 +799,8 @@ void Tick() {
     g_run.wanted.assign(Stage().waves.size(), 0);
     g_run.placed.assign(Stage().waves.size(), 0);
     const bool shown = ShowObjective(g_run.quest, g_run.objective, true);
-    ShowObjective(g_run.quest, done, false);
+    // The game's own goal is left to the game's mission, which shows and hides its goals itself.
+    if (!(g_run.hosted && done == g_run.objectives[0])) ShowObjective(g_run.quest, done, false);
     Log("stage %zu of %zu: \"%s\", counts to %d: %s", g_run.stage + 1, g_run.def.Stages(), Stage().objective.c_str(),
         g_run.target, shown ? "shown" : "FAULT");
     LogGoals("now");

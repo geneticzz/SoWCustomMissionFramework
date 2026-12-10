@@ -120,6 +120,8 @@ Not there yet, or not tried:
 
 - A hosted mission was started, played, abandoned and (by a player) won,
   but its ending was not looked at since the last changes.
+- A mission with stages on a host (stage one on the game's own goal, the
+  others added to the game's mission) is built and not tried yet.
 - The Hosts tab lists forts too. Only outposts were run as hosts.
 - The limit of 255 characters is not tried without another mod that
   already raises it.

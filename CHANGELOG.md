@@ -27,6 +27,9 @@ The Custom Missions screen:
   the mission file says" or leave the region.
 - It shows how often you finished a mission. That is kept in
   `SoWCustomMissionFramework.progress.txt`.
+- A mission with stages runs on a host too, the picked one or its own
+  `host` line: stage one is the game's first goal, the later stages are
+  added to the game's mission as goals of their own.
 
 Other changes:
 

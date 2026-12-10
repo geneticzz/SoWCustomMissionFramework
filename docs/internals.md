@@ -144,9 +144,16 @@ the test quest's `PresentationOnComplete`) waits for the player in state
 20. It shows the icon of the record's `NavMarkerTypeQuest`; without one a
 pink square shows, so the mission's `icon` goes there.
 
-For a hosted quest the file's count went into the record after the quest
-object was made. When the quest's entry counts to something else, the
-runner writes the entry (`+30`) and says so in the log.
+For a hosted quest the file's count goes into the record after the quest
+object was made. Three hosts took it all the same, so a quest reads its
+goals from the record again when it starts. Should an entry count to
+something else, the runner writes the entry (`+30`) and says so in the log.
+
+Stages on a hosted quest rest on that: the record's `Objectives` list keeps
+the game's goals (the first is stage one, the chief's stays) and gets the
+later stages' borrowed records behind them. Not tried in the game yet. When
+the quest did not take them, the log says "the game's mission did not take
+the stages" and only stage one runs.
 
 ## Pause menu
 

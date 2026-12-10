@@ -207,8 +207,13 @@ of its own stage. Keys of the whole mission (`name`, `desc`, `time`,
 `survive 60` makes a stage a time to live through: after 60 seconds its
 goal is done. Such a stage has no `count`, and its waves no `after=`.
 
-The mission is won when the last stage is. A mission with a `host` has no
-stages: the game's mission brings its own goals.
+The mission is won when the last stage is.
+
+Stages work on a `host` too. Stage one is then the game's own first goal
+(the outpost's "kill so many"), with your text, count and rule. When it is
+done the game brings its chief, as it always does, and your next stage
+starts at the same time. The mission is won when your last stage is done
+and the chief is dead, in either order.
 
 ### count and rule
 
@@ -311,9 +316,8 @@ same kind in the region you are in, at random, and says in the log which.
 Players can also pick the host themselves. The Custom Missions screen has a
 Hosts tab with the outpost and fort missions of the region they are in.
 What they pick there is used for every mission they start, also for one
-without a `host` line (it keeps its own count and rule), until they pick
-"As the mission file says" or leave the region. A mission with stages
-always runs as written.
+without a `host` line (it keeps its own count and rule) and for one with
+stages, until they pick "As the mission file says" or leave the region.
 
 A mission has a `marker`, a `place` or a `host`, not more than one.
 

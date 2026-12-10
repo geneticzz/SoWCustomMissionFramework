@@ -491,10 +491,6 @@ struct Parser {
   // The checks that need the whole file, then the errors in file order.
   void Finish() {
     for (size_t i = 0; i < def.Stages(); ++i) FinishStage(i);
-    if (!def.hostQuest.empty() && !def.more.empty()) {
-      line = stageLines[1];
-      Fail("a hosted mission has no stages: the game's mission brings its own goals. Remove 'host' or the 'stage' lines");
-    }
     // One spot a mission: every `marker`, `place` or `host` after the first is one too many.
     std::string_view firstSpot;
     int firstSpotLine = 0;
