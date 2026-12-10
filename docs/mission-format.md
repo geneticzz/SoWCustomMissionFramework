@@ -52,7 +52,9 @@ Every line is a key, then a space, then its value.
   `Gate #2` the `#2` is dropped.
 - The order of the lines is up to you. Only the order of the `wave` lines
   matters, because of `after`.
-- Each key goes in once. Only `wave`, `ally`, `reinforce` and `reward item` can be repeated.
+- Each key goes in once. Only `wave`, `ally`, `reinforce`, `protect`,
+  `stage` and `reward item` can be repeated. After a `stage` line the keys of
+  a stage (`objective`, `count`, `rule`, `survive`) can be set again.
 
 ## The keys
 
@@ -63,7 +65,10 @@ Every line is a key, then a space, then its value.
 | `desc` | A longer description. | |
 | `wave` | A group of enemies. See below. | 1 to 50 enemies |
 | `ally` | A group of fighters on your side. See below. | 1 to 50 fighters |
-| `reinforce` | A group on your side that comes when you call it. See below. | 1 to 50 fighters; 40 `wave`, `ally` and `reinforce` lines together |
+| `reinforce` | A group on your side that comes when you call it. See below. | 1 to 50 fighters |
+| `protect` | Someone on your side who has to live. See below. | 1 to 50 fighters; 40 `wave`, `ally`, `reinforce` and `protect` lines together |
+| `stage` | Starts the next stage of the mission, with its own goal. See below. | 5 stages |
+| `survive` | The stage's goal is to stay alive this many seconds. See below. | 1 to 3600 |
 | `count` | How many kills end the mission. | 1 to 255 |
 | `rule` | What counts as a kill. | a name from `rules.md` |
 | `time` | Time limit in seconds. The mission fails when it runs out. | up to 3600 |
@@ -71,6 +76,10 @@ Every line is a key, then a space, then its value.
 | `radius` | How far from you the enemies appear, in centimetres. | 100 to 5000, normally 600 |
 | `reward mirian` | Mirian paid when you win. | up to 1000000 |
 | `reward item` | An item handed out when you win. | 10 items |
+| `bonus` | Extra Mirian for a fast finish: `bonus time 120 mirian 500`. | 1 to 3600 seconds, up to 1000000 Mirian |
+| `once` | The rewards are given the first time only. | |
+| `requires` | The mission stays locked until another one is finished: its file name. See "Packs". | |
+| `author` | Your name, shown with the mission. | |
 | `marker` | Gives the mission a quest marker in the world: a region and a spot in it. See below. | |
 | `place` | Instead of `marker`: the marker stands where one of the game's own missions starts. See below. | the name of one of the game's quests |
 | `icon` | The look of the marker. | a name from `icons.md`, normally `QuestSide_Blade` |
@@ -93,7 +102,16 @@ or set them to 0, for no limit.
 `wave Orc_Infantry x3` on top, the next wave can say `after=3` at most. So
 write the waves in the order they appear.
 
-Enemies appear on a ring around you. `radius` sets its size.
+Enemies appear on a ring around you. `radius` sets its size. To put a wave
+at a spot of your choice instead, give it the spot:
+
+    wave Orc_Archer x4 at=18400,3863,36500
+
+Three numbers with commas and no spaces: the same numbers "Log my position"
+writes into the log. One fighter stands on the spot, several stand around
+it. `at=` works on `ally`, `reinforce` and `protect` lines too. A spot more
+than 300 metres from you is ignored (the wave then comes to you), so a
+mission that runs somewhere else than planned still works.
 
 Some names in `enemies.md` are the game's own words for its beasts: `Warg`
 is a caragor, `Troll` a graug, `Goblin` a ghul, `FellBeast` a drake. What an
@@ -110,6 +128,16 @@ alive, not on a mission, not already in the world. If the region has fewer
 than you ask for, fewer come, so give such a mission a `count` it can reach
 without them. They are the game's real captains: what happens to them in the
 fight stays.
+
+You can say which captain:
+
+    wave captain name=Skoth
+    wave captain x2 level=30-45
+    ally captain level=60
+
+`name=` takes the captain whose name holds that text. Capitals do not
+matter; write `_` for a space. `level=30-45` takes captains of those
+levels, `level=60` those of level 60 and up. When nobody fits, nobody comes.
 
 ### ally
 
@@ -137,7 +165,50 @@ A `reinforce` line is a group on your side that waits until you call it.
 Press F11 while the mission runs, or pick "Call reinforcements" in the
 Custom Missions menu. Each call brings one line, from the top of the file
 down, so three lines are three calls. The fighters appear close to you and
-are not counted, like allies. There is no `after=`: you decide when.
+are not counted, like allies. There is no `after=`: you decide when. In a
+mission with stages a `reinforce` line belongs to its stage: what you did
+not call is gone when the stage ends.
+
+### protect
+
+    protect Gondorian_Captain
+    protect Gondorian_Soldier x2 at=18400,3863,36500
+
+Fighters on your side who have to live. They appear at the start, like
+allies. When one of them dies the mission fails. They count as dead too
+when the game takes them out of the world, so keep them near you.
+
+### stage and survive
+
+A mission can have up to five stages. Each has its own goal on screen and
+its own fighters, and the next one starts when the goal is reached:
+
+    name       The Gate
+    objective  Clear the gate
+    wave       Orc_Infantry x4
+
+    stage
+    objective  Hold out for a minute
+    survive    60
+    wave       Orc_Archer x3
+
+    stage
+    objective  Kill their captain
+    rule       Kill_EnemyCaptain
+    count      1
+    wave       captain
+
+Everything above the first `stage` line is stage one. After a `stage` line
+come that stage's `objective` (needed), its `count` and `rule`, and its
+`wave`, `ally`, `reinforce` and `protect` lines. `after=` counts the kills
+of its own stage. Keys of the whole mission (`name`, `desc`, `time`,
+`leave`, `radius`, the rewards, the marker) go anywhere, once.
+
+`survive 60` makes a stage a time to live through: after 60 seconds its
+goal is done. Such a stage has no `count`, and its waves no `after=`.
+
+The mission is won when the last stage is. A mission with a `host` has no
+stages: the game's mission brings its own goals.
 
 ### count and rule
 
@@ -237,6 +308,13 @@ The outpost missions are called `<region>_SC_OP<number>_...`. When the host
 you name belongs to another region, the framework picks a mission of the
 same kind in the region you are in, at random, and says in the log which.
 
+Players can also pick the host themselves. The Custom Missions screen has a
+Hosts tab with the outpost and fort missions of the region they are in.
+What they pick there is used for every mission they start, also for one
+without a `host` line (it keeps its own count and rule), until they pick
+"As the mission file says" or leave the region. A mission with stages
+always runs as written.
+
 A mission has a `marker`, a `place` or a `host`, not more than one.
 
 ## Test it
@@ -246,11 +324,27 @@ A mission has a `marker`, a `place` or a `host`, not more than one.
    entry, CUSTOM MISSIONS, right above the one that quits the game.
 3. Pick your mission with a mouse click, Space or Enter.
 
-The screen lists every mission, sorted by file name. The pane on the right
-shows its description, its Mirian reward and the region of its marker. Under
-the missions are "Call reinforcements" (the same as F11, it also says how
-many groups are left), "Abandon mission", which fails the mission that is
-running, and "Log my position".
+The screen has tabs along the top. The first, Missions, lists every mission
+of the `Missions` folder, sorted by file name. The pane on the right shows
+its description, its rewards, how often you finished it and where it runs.
+Under the missions are "Call reinforcements" (the same as F11, it also says
+how many groups are left), "Abandon mission", which fails the mission that
+is running, and "Log my position". Then comes a tab for every pack, and
+last the Hosts tab.
+
+A mission you win ends with the game's own ending screen. Close it with
+Space.
+
+You can check a file without the game. `MissionCheck.exe` (it comes with
+the framework's releases, and builds from `tools/MissionCheck.cpp`) reads
+mission files the way the framework does:
+
+    MissionCheck.exe my.mission
+
+It says `fine`, or lists the mistakes. The names of enemies, rules and
+items are only checked in the game.
+
+`docs/template.mission.txt` has every key with a short note, to copy from.
 
 While a mission runs, the goal is on screen with its counter, like
 `0 / 3 Kill the three Uruks`. A mission ends when the count is reached, when
@@ -292,6 +386,40 @@ has to say goes into the log.
 | `list AI/Templates` | Writes the names of one of the game's lists into the log. `Quest/AutoObjectives` and `Interface/NavMarkerTypes` are the lists behind `rules.md` and `icons.md`. |
 | `icon QuestVendetta` | Puts a marker of that kind where you stand, to look at it. It stays until you leave the region. |
 | `places` | Writes the names for `place` into the log: where the game's own missions start in this region. |
+
+## Packs
+
+Put several missions into a folder inside `Missions` and they are a pack:
+
+    x64\plugins\Missions\The Long Night\1-the-gate.mission
+    x64\plugins\Missions\The Long Night\2-the-keep.mission
+
+The pack gets its own tab in the Custom Missions screen, named like the
+folder. Folders inside a pack's folder are not read.
+
+A mission can wait for another one:
+
+    requires 1-the-gate.mission
+
+It is listed as `[Locked]` and does not start until that mission was
+finished once. The name is the other mission's file name; it is looked for
+in the same pack first. `once` on a line of its own gives the rewards the
+first time only. `author Your Name` puts your name into the description.
+
+Which missions a player finished is kept in
+`SoWCustomMissionFramework.progress.txt` next to the DLL, one line a
+mission. Delete the file to start over.
+
+## Settings
+
+A player can put a file called `SoWCustomMissionFramework.ini` next to the
+DLL. It is read while the game runs:
+
+    reinforce_key H      # F1 to F12, a letter, a digit, or none. Normally F11
+    hosts all            # outposts (normal) or all: what the Hosts tab lists
+
+`hosts all` lists every mission of the game that has a place in the region,
+not only outposts and forts. Most of those were never tried as hosts.
 
 ## Share it
 

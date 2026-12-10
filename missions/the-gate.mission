@@ -1,0 +1,30 @@
+# The Gate: a mission in three stages, where you stand.
+# Stage one is a fight, stage two a minute to live through, stage three a
+# last push with a captain. A captain of Gondor has to see the end of it.
+
+name       The Gate
+desc       Break the guard, hold the ground, finish their captain. Keep the captain of Gondor alive.
+objective  Break the guard
+rule       Kill_AnyEnemy              # your allies' kills count too
+ally       Gondorian_Soldier x6
+protect    Gondorian_Captain          # the mission fails when he dies
+wave       Orc_Infantry x5
+wave       Orc_Archer x3 after=3
+reinforce  Gondorian_Soldier x4       # F11 brings them
+
+stage
+objective  Hold the ground for a minute
+survive    60
+wave       Orc_Infantry x6
+wave       OlogHai_Infantry
+reinforce  Warg_Tamed x2
+
+stage
+objective  Finish them
+rule       Kill_AnyEnemy
+count      4
+wave       Orc_Infantry x4
+wave       captain after=2            # a real captain of the region joins
+
+reward     mirian 2500
+bonus      time 240 mirian 1000       # all three stages within four minutes

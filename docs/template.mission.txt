@@ -1,0 +1,52 @@
+# A mission with every key, to copy from. Save your own as
+#   x64\plugins\Missions\<name>.mission
+# Only name, objective and one wave are needed. Take out the '#' in front of
+# what you want. The guide is docs/mission-format.md.
+
+name       My Mission
+desc       One or two sentences for the menu.
+author     Your Name
+
+# ---- the goal of stage one -------------------------------------------
+objective  Defeat the ambushers
+# count      5                        # kills that end it; without: every enemy of the waves
+# rule       Kill_AnyEnemy            # what counts (docs/rules.md); use this one with allies
+# survive    60                       # instead of count: stay alive this many seconds
+
+# ---- fighters ---------------------------------------------------------
+wave       Orc_Infantry x3            # names: docs/enemies.md
+# wave       Orc_Archer x2 after=3    # comes after three kills
+# wave       Orc_Archer x2 at=18400,3863,36500   # at a spot ("Log my position" gives the numbers)
+# wave       captain                  # a real captain of the region
+# wave       captain name=Skoth       # that one
+# wave       captain x2 level=30-45   # captains of those levels
+# ally       Gondorian_Soldier x4     # on your side, not counted
+# ally       captain x2               # your own captains
+# reinforce  Gondorian_Soldier x6     # comes when you press F11
+# protect    Gondorian_Captain        # the mission fails when he dies
+
+# ---- more stages (up to five) -----------------------------------------
+# stage
+# objective  Hold out for a minute
+# survive    60
+# wave       Orc_Archer x3
+
+# ---- limits -------------------------------------------------------------
+# time       300                      # seconds for the whole mission
+# leave      8000                     # centimetres you may walk from the start
+# radius     700                      # how far from you the enemies appear
+
+# ---- rewards ------------------------------------------------------------
+# reward     mirian 1500
+# reward     item PC_Mirian_Comb_TribeBattle
+# bonus      time 120 mirian 500      # done within 120 seconds: 500 more
+# once                                # rewards the first time only
+
+# ---- where it happens: one of the three -------------------------------
+# marker     desert 18097 3863 36219  # a beam in the world to walk into
+# place      DE_Execution_00          # the beam stands where that mission of the game starts
+# host       DE_SC_OP1_KillSpearmen   # runs on that mission of the game (docs/hosts.md); no stages then
+# icon       QuestSide_Blade          # the look of the beam and of the ending screen (docs/icons.md)
+
+# ---- packs --------------------------------------------------------------
+# requires   1-the-gate.mission       # locked until that mission was finished

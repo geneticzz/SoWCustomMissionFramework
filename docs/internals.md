@@ -118,6 +118,36 @@ After a mission: restore both records, write the eleven saved bytes of the
 quest table entry back (completion marks would otherwise be saved), remove
 the quest object, send leftover enemies away.
 
+## Goals and stages
+
+A quest keeps its goals in a vector at `quest + 392` (`+8` begin, `+16`
+end) of 64-byte entries: `+0` the objective record, `+28` progress, `+30`
+what it counts to (read from the record when the quest object is made),
+`+31` shown, `+32` failed, `+33` required. The game counts a kill through
+`0x4AEF04` (quest, objective record), which only counts on a goal that is
+shown, or whose record says `CanChangeProgressWhenNotVisible`. The quest is
+complete when every required goal is.
+
+A mission's stages are the quest's goals. Stage one is the test quest's own
+objective record. The others are the game's unused test goals
+(`TestWorld_Obj`, `TrapTest_Obj`, `PS_TestBud1_Obj1`, `PS_TestBud1_Obj2`),
+rewritten for the mission and put back after it, so there are five stages
+at most. A quest shows all its goals when it starts, and the test goals
+count while hidden, so the later stages get `Visible` and
+`CanChangeProgressWhenNotVisible` off. The runner shows the next goal when
+the current one has counted to its end, and hides the old one. A `survive`
+stage has no counting rule: after its time the runner calls `0x4AEF04`
+once.
+
+The ending screen (`Presentation/Events:QuestScreen_Complete_EVT`, set as
+the test quest's `PresentationOnComplete`) waits for the player in state
+20. It shows the icon of the record's `NavMarkerTypeQuest`; without one a
+pink square shows, so the mission's `icon` goes there.
+
+For a hosted quest the file's count went into the record after the quest
+object was made. When the quest's entry counts to something else, the
+runner writes the entry (`+30`) and says so in the log.
+
 ## Pause menu
 
 The entry and its screen are copies of the game's own menu records, the way
@@ -156,6 +186,14 @@ Another mod may hook the same string table slot and only go in over the
 game's untouched function. So the framework waits 8 seconds after a save is
 loaded before it touches the menu, and after that it only puts its string
 hook back when the slot holds the game's own function again.
+
+The screen is a copy of the Options screen, and like it has tabs: every
+tab is a node of the overview tree with a detail tree of buttons. A press
+is reported as the button's place through all tabs. The game reads a
+button's texts when it builds the tab, so texts changed while the screen
+is up show after the player leaves the tab and comes back. Only the texts
+are changed while a menu is up; other tabs or another number of buttons
+wait until it is closed.
 
 ## Markers
 

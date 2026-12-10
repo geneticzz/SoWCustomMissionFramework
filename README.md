@@ -8,7 +8,8 @@ Notepad and send it to a friend.
 The framework is the part everybody needs: one DLL that reads the mission
 files and runs them through the game's own quest system.
 
-Version 0.2-Alpha. What changed is in [CHANGELOG.md](CHANGELOG.md).
+The last release is 0.2-Alpha. What changed since is in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## What you need
 
@@ -55,11 +56,15 @@ This is a whole mission:
 Save it as `<game>\x64\plugins\Missions\first-blood.mission`. The game does
 not need a restart: the menu picks the file up within two seconds.
 
-There is more: several waves that wait for your progress, a time limit, a
-distance you must not leave, Mirian and item rewards, other rules for what
-counts as a kill, and a marker in the world.
+There is more: several waves that wait for your progress, allies and
+reinforcements you call, real captains, missions in several stages, someone
+to protect, a time to live through, a time limit, Mirian and item rewards,
+a marker in the world, missions that run on one of the game's outposts, and
+packs of missions that unlock one after the other.
 
 - [docs/mission-format.md](docs/mission-format.md): the guide, with every key.
+- [docs/template.mission.txt](docs/template.mission.txt): every key with a
+  short note, to copy from.
 - [docs/enemies.md](docs/enemies.md): the names of the enemies.
 - [docs/rules.md](docs/rules.md): the counting rules.
 - [docs/icons.md](docs/icons.md): the looks a marker can have.
@@ -96,19 +101,30 @@ New in 0.2-Alpha, and seen in the game:
   what it does past 200 is not tried. A mod that already set the limit to
   200 or more is left alone.
 
+Since 0.2-Alpha, and seen in the game:
+
+- Reinforcements you call with F11 or from the menu.
+- Missions in stages: one goal after the other, each with its own fighters,
+  and stages that are a time to live through.
+- `protect`: the mission fails when the one you guard dies.
+- Waves at a spot of your choice, captains picked by name or level.
+- The game's own ending screen when you win, closed with Space.
+- Tabs in the Custom Missions screen: a tab for every pack of missions,
+  locked missions that open when another one is finished, and a Hosts tab
+  where you pick the outpost your missions run on.
+- In a hosted mission: your own text and count on the first goal, and the
+  chief's name in the goal that tells you to defeat him.
+- A settings file for the reinforcement key.
+
 Not there yet, or not tried:
 
-- In a hosted mission: your own goal text on the first goal, the chief's
-  name in the goal that tells you to defeat him, and the ending screen.
-  All three are built and not tried yet.
+- A hosted mission was started, played, abandoned and (by a player) won,
+  but its ending was not looked at since the last changes.
+- The Hosts tab lists forts too. Only outposts were run as hosts.
 - The limit of 255 characters is not tried without another mod that
   already raises it.
-- Reinforcements you call yourself (F11, or "Call reinforcements" in the
-  menu) are built and not tried yet.
-
 - The region map does not show the markers. You find them by the beam.
-- Missions are "defeat this many enemies", with waves, limits and rewards.
-  No dialogue, no cutscenes, no scripts of your own.
+- No dialogue, no cutscenes, no scripts of your own.
 - One mission at a time, and none while another quest of the game runs.
 - Gamepad: the confirm button is wired like Space and Enter, but nobody
   tried it.

@@ -2,10 +2,45 @@
 
 ## Unreleased
 
+New keys for mission files (docs/mission-format.md):
+
 - `reinforce`: a group on your side that comes when you call it. F11 while
   the mission runs, or "Call reinforcements" in the Custom Missions menu.
   Each call brings the next `reinforce` line of the mission file.
-- New command `reinforce`, the same as F11.
+- `stage`: a mission can have up to five stages. Each has its own goal on
+  screen, its own count and rule and its own fighters. The next one starts
+  when the goal is reached.
+- `survive`: a stage that is a time to live through.
+- `protect`: fighters on your side who have to live, or the mission fails.
+- `at=x,y,z` on a wave: it appears at that spot, not around you.
+- `name=` and `level=` on a `captain` wave: which captain comes.
+- `bonus time 120 mirian 500`: extra Mirian for a fast finish.
+- `requires`, `once`, `author`: a mission that stays locked until another
+  is finished, rewards the first time only, and your name in the menu.
+
+The Custom Missions screen:
+
+- It has tabs now. A folder inside `Missions` is a pack with a tab of its
+  own.
+- The Hosts tab lists the outpost and fort missions of the region you are
+  in. Pick one and every mission you start runs there, until you pick "As
+  the mission file says" or leave the region.
+- It shows how often you finished a mission. That is kept in
+  `SoWCustomMissionFramework.progress.txt`.
+
+Other changes:
+
+- A mission of your own ends with the game's ending screen, with the
+  mission's icon on it. Close it with Space.
+- In a hosted mission the goal that tells you to defeat the chief has his
+  name, and the first goal your text and count.
+- `SoWCustomMissionFramework.ini` next to the DLL: `reinforce_key` and
+  `hosts`.
+- `MissionCheck.exe` checks mission files without the game.
+- `docs/template.mission.txt`: every key, to copy from. New example
+  `missions/the-gate.mission`, three stages.
+- New command `reinforce`, the same as F11. `start` takes a pack's mission
+  as `pack/file.mission`.
 
 ## 0.2-Alpha
 
