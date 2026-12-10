@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3-Alpha
 
 New keys for mission files (docs/mission-format.md):
 

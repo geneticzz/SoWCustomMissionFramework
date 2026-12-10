@@ -8,8 +8,7 @@ Notepad and send it to a friend.
 The framework is the part everybody needs: one DLL that reads the mission
 files and runs them through the game's own quest system.
 
-The last release is 0.2-Alpha. What changed since is in
-[CHANGELOG.md](CHANGELOG.md).
+Version 0.3-Alpha. What changed is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What you need
 
@@ -21,9 +20,11 @@ The last release is 0.2-Alpha. What changed since is in
 
 1. Get `SoWCustomMissionFramework.dll` from the
    [releases](https://github.com/geneticzz/SoWCustomMissionFramework/releases)
-   and put it into `<game>\x64\plugins\`.
+   and put it into `<game>\x64\plugins\`. `MissionCheck.exe` next to it is
+   for people who write missions: it checks a mission file without the
+   game. The game does not need it.
 2. Make a folder `<game>\x64\plugins\Missions\` and put mission files in it.
-   The three files in `missions` here are a start.
+   The files in `missions` here are a start.
 3. Start the game and load your save.
 
 ## Play a mission
@@ -101,7 +102,7 @@ New in 0.2-Alpha, and seen in the game:
   what it does past 200 is not tried. A mod that already set the limit to
   200 or more is left alone.
 
-Since 0.2-Alpha, and seen in the game:
+New in 0.3-Alpha, and seen in the game:
 
 - Reinforcements you call with F11 or from the menu.
 - Missions in stages: one goal after the other, each with its own fighters,
@@ -122,7 +123,8 @@ Not there yet, or not tried:
   but its ending was not looked at since the last changes.
 - A mission with stages on a host (stage one on the game's own goal, the
   others added to the game's mission) is built and not tried yet.
-- The Hosts tab lists forts too. Only outposts were run as hosts.
+- The Hosts tab lists the fort's missions too. Of those only
+  `DE_DT_Challenge_00` was run, the others not.
 - The limit of 255 characters is not tried without another mod that
   already raises it.
 - The region map does not show the markers. You find them by the beam.
