@@ -61,8 +61,6 @@ constexpr float kTravelFrom = 1500.0f;  // centimetres: closer than this, the pl
 constexpr int kPreActivate = 2;         // up to this state a quest has not started
 constexpr int kPlacedPerPass = 2;       // fighters put into the world in one pass
 constexpr const char *kDonor = "DEBUGTEST", *kQuestType = "TribeFight";
-// The test quest has no picture for the ending screen (a pink square shows): a tribe fight's is borrowed.
-constexpr const char *kPictureDonor = "DE_TribeFight_Slaughter_00";
 constexpr const char *kNameKey = "CMF_QUEST_NAME", *kDescKey = "CMF_QUEST_DESC", *kObjectiveKey = "CMF_QUEST_OBJECTIVE";
 
 struct Edit {
@@ -280,13 +278,17 @@ std::string Rewrite() {
       if (i > 0 && FindDescriptor(*objective, NameHash(other)) != nullptr) Clear(*objective, NameHash(other), kAllocate);
     if (own || stage.count > 0 || stage.survive > 0)
       ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.targets[i]), kAllocate) && ok;
-    // The game's test goals count while they are hidden: a later stage must not.
-    if (own) SetBool(*objective, NameHash("CanChangeProgressWhenNotVisible"), false);
+    // The game shows every goal from the start and counts on all of them: a
+    // later stage starts hidden and does not count until it is shown.
+    if (i > 0 && !(SetBool(*objective, NameHash("Visible"), false) &&
+                   SetBool(*objective, NameHash("CanChangeProgressWhenNotVisible"), false)))
+      Log("stage %zu: its goal may count before its turn", i + 1);
   }
-  if (const auto *picture = own ? reinterpret_cast<const Record *>(db::Record("Quest/Quests", kPictureDonor)) : nullptr)
-    for (const char *property : {"DescriptionImg", "DescriptionImgBundle", "CompleteImg", "CompleteImgBundle"})
-      if (const Values values = Get(*picture, NameHash(property)); values.count && FindDescriptor(*donor, NameHash(property)))
-        SetList(*donor, NameHash(property), values.data, values.count, kAllocate);
+  // The ending screen shows the icon of the quest's marker type; the test
+  // quest has none (a pink square). The mission's own icon goes there.
+  if (const uintptr_t icon = own ? db::Record("Interface/NavMarkerTypes", def.icon.c_str()) : 0)
+    if (FindDescriptor(*donor, NameHash("NavMarkerTypeQuest")) != nullptr)
+      ok = Set(*donor, NameHash("NavMarkerTypeQuest"), icon, kAllocate) && ok;
   if (def.Stages() > 1) {
     const std::vector<uint64_t> goals(g_run.objectives.begin(), g_run.objectives.end());
     ok = SetList(*donor, NameHash("Objectives"), goals.data(), static_cast<uint16_t>(goals.size()), kAllocate) && ok;
@@ -408,6 +410,19 @@ void FixGoals() {
           Write(goal + kGoalMaxOffset, static_cast<uint8_t>(g_run.targets[i])) ? "done" : "FAULT");
     }
   }
+}
+
+// Every goal of the quest as the game holds it, for the log.
+void LogGoals(const char *when) {
+  std::string line;
+  for (size_t i = 0; i < g_run.objectives.size(); ++i) {
+    std::array<uint8_t, 6> state{}; // from +28: progress, ?, counts to, shown, failed, required
+    const uintptr_t goal = Goal(g_run.objectives[i]);
+    if (!goal || !Read(goal + kGoalProgressOffset, state)) continue;
+    line += " [" + std::to_string(i + 1) + ": " + std::to_string(state[0]) + "/" + std::to_string(state[2]) +
+            (state[3] ? " shown" : " hidden") + (state[4] ? " failed" : "") + (state[5] ? "" : " optional") + "]";
+  }
+  Log("goals %s:%s", when, line.c_str());
 }
 
 using mission_file::IsCaptain;
@@ -729,6 +744,9 @@ void Tick() {
       g_run.active = true;
       g_run.activeSince = g_run.stageSince = now;
       FixGoals();
+      // Should the quest still have shown a later stage's goal: it goes back into hiding.
+      for (size_t i = 1; i < g_run.objectives.size(); ++i) ShowObjective(g_run.quest, g_run.objectives[i], false);
+      if (g_run.objectives.size() > 1) LogGoals("at the start");
       // The game's own quest shows its objectives from its script.
       if (!g_run.hosted) Log("objective shown: %s", ShowObjective(g_run.quest, g_run.objective, true) ? "done" : "FAULT");
     }
@@ -773,6 +791,7 @@ void Tick() {
     ShowObjective(g_run.quest, done, false);
     Log("stage %zu of %zu: \"%s\", counts to %d: %s", g_run.stage + 1, g_run.def.Stages(), Stage().objective.c_str(),
         g_run.target, shown ? "shown" : "FAULT");
+    LogGoals("now");
   }
   const int progress = Progress();
   const std::vector<MissionWave> &waves = Stage().waves;
