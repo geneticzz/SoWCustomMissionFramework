@@ -61,6 +61,8 @@ constexpr float kTravelFrom = 1500.0f;  // centimetres: closer than this, the pl
 constexpr int kPreActivate = 2;         // up to this state a quest has not started
 constexpr int kPlacedPerPass = 2;       // fighters put into the world in one pass
 constexpr const char *kDonor = "DEBUGTEST", *kQuestType = "TribeFight";
+// The test quest has no picture for the ending screen (a pink square shows): a tribe fight's is borrowed.
+constexpr const char *kPictureDonor = "DE_TribeFight_Slaughter_00";
 constexpr const char *kNameKey = "CMF_QUEST_NAME", *kDescKey = "CMF_QUEST_DESC", *kObjectiveKey = "CMF_QUEST_OBJECTIVE";
 
 struct Edit {
@@ -278,7 +280,13 @@ std::string Rewrite() {
       if (i > 0 && FindDescriptor(*objective, NameHash(other)) != nullptr) Clear(*objective, NameHash(other), kAllocate);
     if (own || stage.count > 0 || stage.survive > 0)
       ok = Set(*objective, NameHash("CompleteProgress"), static_cast<uint32_t>(g_run.targets[i]), kAllocate) && ok;
+    // The game's test goals count while they are hidden: a later stage must not.
+    if (own) SetBool(*objective, NameHash("CanChangeProgressWhenNotVisible"), false);
   }
+  if (const auto *picture = own ? reinterpret_cast<const Record *>(db::Record("Quest/Quests", kPictureDonor)) : nullptr)
+    for (const char *property : {"DescriptionImg", "DescriptionImgBundle", "CompleteImg", "CompleteImgBundle"})
+      if (const Values values = Get(*picture, NameHash(property)); values.count && FindDescriptor(*donor, NameHash(property)))
+        SetList(*donor, NameHash(property), values.data, values.count, kAllocate);
   if (def.Stages() > 1) {
     const std::vector<uint64_t> goals(g_run.objectives.begin(), g_run.objectives.end());
     ok = SetList(*donor, NameHash("Objectives"), goals.data(), static_cast<uint16_t>(goals.size()), kAllocate) && ok;
@@ -445,7 +453,12 @@ void QueueWave(size_t index) {
                         1.0471976f * static_cast<float>(index);
     const world::Position spot{at[0] + std::cos(angle) * radius, at[1], at[2] + std::sin(angle) * radius};
     g_run.jobs.push_back({index, enemy, captain ? free[static_cast<size_t>(i)] : 0, spot, 0, 0});
-    if (captain) g_run.captains.push_back(free[static_cast<size_t>(i)]);
+    if (captain) {
+      g_run.captains.push_back(free[static_cast<size_t>(i)]);
+      Log("wave %zu: calling %s, level %d", index + 1,
+          Narrow(strings::Stock(world::CaptainNameId(free[static_cast<size_t>(i)]))).c_str(),
+          world::CaptainLevel(free[static_cast<size_t>(i)]));
+    }
     ++queued;
   }
   g_run.wanted[index] = queued;
@@ -486,7 +499,11 @@ void PlaceQueued(uint64_t now) {
     if (npc) {
       g_run.fighters.push_back(npc);
       ++g_run.placed[wave];
-      if (Stage().waves[wave].protect) g_run.guarded.emplace_back(npc, Stage().waves[wave].enemy);
+      if (Stage().waves[wave].protect) {
+        std::string name = Stage().waves[wave].enemy;
+        std::replace(name.begin(), name.end(), '_', ' ');
+        g_run.guarded.emplace_back(npc, name);
+      }
     }
     job = g_run.jobs.erase(job);
     if (std::none_of(g_run.jobs.begin(), g_run.jobs.end(), [&](const Run::Job &other) { return other.wave == wave; }))
@@ -726,7 +743,10 @@ void Tick() {
   }
   if (state != kActive) {
     // A state that waits for something we did not give it.
-    if (!g_run.hosted && g_run.started && state != kInactive && now - g_run.stateSince > kStuckMs && !g_run.cancelAsked) {
+    // Once it was active the rest is the game's own ending, which may wait for
+    // the player (the ending screen).
+    if (!g_run.hosted && g_run.started && !g_run.active && state != kInactive && now - g_run.stateSince > kStuckMs &&
+        !g_run.cancelAsked) {
       g_run.cancelAsked = true;
       Log("state %d has not moved for %llu s: cancelling: %s", state, kStuckMs / 1000,
           QuestCall(kCancelQuestRva, g_run.quest) ? "asked" : "FAULT");

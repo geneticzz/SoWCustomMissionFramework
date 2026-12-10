@@ -34,6 +34,10 @@ add_executable(PauseMenuTests tests/PauseMenuTests.cpp src/PauseMenu.cpp)
 target_include_directories(PauseMenuTests PRIVATE src)
 add_test(NAME PauseMenu COMMAND PauseMenuTests)
 
+# For mission authors: checks .mission files without the game.
+add_executable(MissionCheck tools/MissionCheck.cpp)
+target_include_directories(MissionCheck PRIVATE src)
+
 # Every game address in the sources needs its pattern row (docs/internals.md).
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

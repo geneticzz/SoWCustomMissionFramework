@@ -205,6 +205,7 @@ void PublishMenu(bool textsOnly) {
                        : locked ? "Locked: finish " + (Needed(def)->name.empty() ? def.needs : Needed(def)->name) + " first. "
                                 : std::string();
     if (good) help += def.desc.empty() ? def.objective : def.desc;
+    if (good && !help.empty() && help.back() != '.' && help.back() != '!' && help.back() != '?') help += '.';
     if (good && def.Stages() > 1) help += " " + std::to_string(def.Stages()) + " stages.";
     if (good && def.mirian > 0) help += " Reward: " + std::to_string(def.mirian) + " Mirian" + (def.once ? ", the first time." : ".");
     if (good && def.bonusTime > 0)
